@@ -52,10 +52,11 @@ describe("a second sent-back Payout", () => {
 
     // Each event builds its Signal writes before either commits, so both see
     // no earlier send-back unless the detection reads after the commit.
-    await Promise.all([
-      receive(domain, await payments.sendBackPayout(first!.id, "account_closed")),
-      receive(domain, await payments.sendBackPayout(second!.id, "account_closed")),
+    const [firstSendBack, secondSendBack] = await Promise.all([
+      payments.sendBackPayout(first!.id, "account_closed"),
+      payments.sendBackPayout(second!.id, "account_closed"),
     ]);
+    await Promise.all([receive(domain, firstSendBack), receive(domain, secondSendBack)]);
 
     expect(await signalTitles(domain, admin)).toEqual([
       "A second Payout sent back within 90 days: Sipho Dlamini",

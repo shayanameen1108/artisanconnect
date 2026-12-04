@@ -25,10 +25,12 @@ export const PORT_NAMES = [
 ] as const satisfies readonly (keyof Ports)[];
 
 // PORT_NAMES lists every port, not just some: this fails to compile otherwise.
-const listsEveryPort: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
-  ? true
-  : never = true;
-void listsEveryPort;
+function assertAllPortsListed(
+  _everyPortListed: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
+    ? true
+    : never,
+) {}
+assertAllPortsListed(true);
 
 /** Settings the module is built with. Not ports: nothing goes out through them. */
 export type DomainConfig = {
