@@ -1,55 +1,49 @@
+# Check and deploy: checks the repository offline on every push and pull request,
+# then deploys to staging on main (or manual dispatch) and waits for manual
+# production approval. A failed deploy leaves the previous Worker live (Void's
+# staged deploy).
 name: Check
 
 on:
   push:
     branches: [main]
   pull_request:
+  # Manual button: redeploy main without pushing a dummy commit.
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
+    name: Check
     runs-on: ubuntu-latest
     # A hung step fails within the hour, not at GitHub's six.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The v1 tag is frozen and no longer moves.
-      - uses: voidzero-dev/setup-vp@v1.21.2
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      # The v1 tag is frozen and no longer moves, so pin the exact release.
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp check
-      - run: vp run check:tokens
-      # Materialize gitignored .void-wrangler.jsonc for Vitest's cloudflareTest pool
-      # and for local D1 migrate (void prepare alone is not enough in CI).
-      - run: node scripts/ensure-void-wrangler.mjs
-      - run: vp run test:tooling
-      - run: vp test run
-      - run: vp build
-      - run: |
-          cp docs/local.env.example .env
-          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
-          sed -i "s|^PAYMENTS_WEBHOOK_SECRET=.*|PAYMENTS_WEBHOOK_SECRET=$(openssl rand -base64 32)|" .env
-      # Workers AI is remote:true, so the dev server needs a Cloudflare token
-      # for the remote proxy. Playwright's own server on Linux never exits,
-      # so the step would hang.
-      - run: |
-          vp run db:migrate:local
-          nohup vp dev > dev-server.log 2>&1 &
-          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000 && exit 0; sleep 2; done
-          cat dev-server.log
-          exit 1
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      - run: vp run test:smoke
-        timeout-minutes: 15
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      # Offline gate: WORKER_TARGET defaults to local (no remote AI proxy),
+      # ensure-local-env creates .env with ENVIRONMENT=local stand-ins, and
+      # Playwright runs against vp preview without any Cloudflare token.
+      - run: vp run ready
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   deploy-staging:
-    # Only from main, and only once every check above has passed.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Deploy staging
+    # Only from main (push or manual dispatch), and only once every check above has passed.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,19 +55,37 @@ jobs:
       group: staging
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.21.2
+      - id: tip
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "current=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying staging: $GITHUB_SHA is no longer the tip of main ($tip is), so the newer push's run deploys it."
+            echo "current=false" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.tip.outputs.current != 'false'
+        uses: actions/checkout@v7
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      - if: steps.tip.outputs.current != 'false'
+        uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp run deploy:staging
+      - if: steps.tip.outputs.current != 'false'
+        run: vp run deploy:staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
 
   deploy-production:
+    name: Deploy production
     # The same commit, once staging took it. The production environment waits for a reviewer.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: deploy-staging
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -84,13 +96,32 @@ jobs:
       group: production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.21.2
+      # Re-check tip-of-main after manual approval so a delayed approval cannot
+      # overwrite a newer commit already on main.
+      - id: tip
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "current=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying production: $GITHUB_SHA is no longer the tip of main ($tip is), so the newer push's run deploys it."
+            echo "current=false" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.tip.outputs.current != 'false'
+        uses: actions/checkout@v7
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      - if: steps.tip.outputs.current != 'false'
+        uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp run deploy:production
+      # Production has workers_dev: false and preview_urls: false, so no
+      # CLOUDFLARE_WORKERS_SUBDOMAIN is passed.
+      - if: steps.tip.outputs.current != 'false'
+        run: vp run deploy:production
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
