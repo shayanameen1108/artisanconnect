@@ -112,7 +112,11 @@ function SignUp() {
                                   {kind === "client" ? t.kind.clientHint : t.kind.artisanHint}
                                 </FieldDescription>
                               </FieldContent>
-                              <RadioGroupItem value={kind} id={`kind-${kind}`} />
+                              <RadioGroupItem
+                                value={kind}
+                                id={`kind-${kind}`}
+                                aria-label={t.kind[kind]}
+                              />
                             </Field>
                           </FieldLabel>
                         ))}
