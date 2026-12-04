@@ -1,3 +1,4 @@
+import * as z from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { requestActor, requestDomain } from "./session";
 
@@ -6,7 +7,13 @@ import { requestActor, requestDomain } from "./session";
 
 /** The party writes their one Review of the other on a Completed Engagement. */
 export const writeReview = createServerFn({ method: "POST" })
-  .validator((input: { engagementId: string; rating: number; comment?: string }) => input)
+  .validator(
+    z.object({
+      engagementId: z.string(),
+      rating: z.number(),
+      comment: z.string().optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.reviews.write(await requestActor(domain), data);
@@ -14,7 +21,7 @@ export const writeReview = createServerFn({ method: "POST" })
 
 /** A page of the Reviews shown of an Artisan, which anyone reads. */
 export const getArtisanReviews = createServerFn({ method: "GET" })
-  .validator((input: { artisanId: string; page: number }) => input)
+  .validator(z.object({ artisanId: z.string(), page: z.number() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.reviews.ofArtisan(await requestActor(domain), data);
@@ -22,7 +29,7 @@ export const getArtisanReviews = createServerFn({ method: "GET" })
 
 /** A page of the Reviews shown of a Job's Client, for an Artisan offered, invited to, or Quoting on it. */
 export const getClientReviews = createServerFn({ method: "GET" })
-  .validator((input: { jobId: string; page: number }) => input)
+  .validator(z.object({ jobId: z.string(), page: z.number() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.reviews.ofClient(await requestActor(domain), data);

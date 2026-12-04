@@ -1,3 +1,4 @@
+import * as z from "zod";
 import { env } from "cloudflare:workers";
 import { createServerFn } from "@tanstack/react-start";
 import { notFound } from "@tanstack/react-router";
@@ -12,7 +13,7 @@ import { requestDomain } from "./session";
 
 /** The collection the checkout is for: its amount and state. */
 export const getFakeCheckout = createServerFn({ method: "GET" })
-  .validator((input: { collectionId: string }) => input)
+  .validator(z.object({ collectionId: z.string() }))
   .handler(async ({ data }) => {
     const checkout = await fakePaymentsFromEnv(env).checkout(data.collectionId);
     if (!checkout) throw notFound();
@@ -21,7 +22,7 @@ export const getFakeCheckout = createServerFn({ method: "GET" })
 
 /** Pays or fails the collection, as a person at the provider's checkout would; where to return. */
 export const completeFakeCheckout = createServerFn({ method: "POST" })
-  .validator((input: { collectionId: string; outcome: "succeed" | "fail" }) => input)
+  .validator(z.object({ collectionId: z.string(), outcome: z.enum(["succeed", "fail"]) }))
   .handler(async ({ data }) => {
     const payments = fakePaymentsFromEnv(env);
     const checkout = await payments.checkout(data.collectionId);

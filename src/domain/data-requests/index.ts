@@ -13,7 +13,7 @@ import { ok, refuse } from "../shared/result";
 import { accounts, authUsers, dataRequests, DATA_REQUEST_KINDS, queueItems } from "../schema";
 import { defineSection } from "../section";
 import { emailAddress, tell } from "../tells";
-import { discardFiles } from "../uploads";
+import { deleteKeysWithRetry, discardFiles } from "../uploads";
 import { eraseWrites, stillOwedCents } from "./erasure";
 import { exportOf } from "./export";
 
@@ -112,10 +112,16 @@ const dataRequest = defineQueueItemKind("data.request", {
       async afterCommit() {
         // It may have reopened since the decision was offered: then nothing was erased.
         if (!(await closedState(ctx, request.accountId))?.erasedAt) return;
-        await discardFiles(ctx, erasing.files);
-        if (erasing.exports.length > 0) {
-          await ctx.ports.files.delete(erasing.exports).catch(() => {});
-        }
+        await discardFiles(ctx, erasing.files, {
+          what: "POPIA erasure uploaded files R2 delete failed",
+          requestId: request.id,
+          accountId: request.accountId,
+        });
+        await deleteKeysWithRetry(ctx, erasing.exports, {
+          what: "POPIA erasure export files R2 delete failed",
+          requestId: request.id,
+          accountId: request.accountId,
+        });
         // Sent at once and not kept, as the address is no longer held.
         await ctx.ports.mailer
           .send({
@@ -127,7 +133,12 @@ const dataRequest = defineQueueItemKind("data.request", {
             ].join("\n\n"),
           })
           .catch((error: unknown) => {
-            console.error("The erasure email did not go", error);
+            console.error({
+              what: "POPIA erasure confirmation email failed",
+              requestId: request.id,
+              accountId: request.accountId,
+              error,
+            });
           });
       },
     });

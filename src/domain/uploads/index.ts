@@ -118,7 +118,10 @@ async function upload(
     const failed = puts.find((p) => p.status === "rejected");
     if (failed) {
       // Never leave half a photo behind.
-      await ctx.ports.files.delete([stored.key, stored.thumbnailKey]).catch(() => {});
+      await deleteKeysWithRetry(ctx, [stored.key, stored.thumbnailKey], {
+        what: "partial photo rollback R2 delete failed",
+        fileId: stored.id,
+      });
       throw failed.reason;
     }
     return ok(stored);
@@ -161,12 +164,36 @@ async function upload(
   return refuseType();
 }
 
-/** Deletes stored files nothing holds any more, a photo with its thumbnail; one that will not go is left. */
-export async function discardFiles(ctx: Context, files: readonly StoredFile[]) {
+/** Deletes stored files nothing holds any more (with one retry and structured error logging). */
+export async function discardFiles(
+  ctx: Context,
+  files: readonly StoredFile[],
+  meta: Record<string, unknown> = {},
+) {
   const keys = files.flatMap((file) =>
     file.kind === "photo" ? [file.key, file.thumbnailKey] : [file.key],
   );
-  if (keys.length > 0) await ctx.ports.files.delete(keys).catch(() => {});
+  await deleteKeysWithRetry(ctx, keys, { what: "discardFiles R2 delete failed", ...meta });
+}
+
+/** Deletes R2 keys with one immediate retry; logs a structured Workers Logs error if deletion still fails. */
+export async function deleteKeysWithRetry(
+  ctx: Context,
+  keys: readonly string[],
+  meta: { what: string } & Record<string, unknown>,
+) {
+  if (keys.length === 0) return;
+  const list = [...keys];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await ctx.ports.files.delete(list);
+      return;
+    } catch (error) {
+      if (attempt === 2) {
+        console.error({ ...meta, keys: list, error });
+      }
+    }
+  }
 }
 
 function put(
