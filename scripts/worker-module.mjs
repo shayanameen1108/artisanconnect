@@ -1,5 +1,5 @@
 // For commands run beside the app, not in it.
-import { runnerImport } from "vite";
+import { runnerImport } from "vite-plus";
 import { getPlatformProxy } from "wrangler";
 
 export async function withWorkerModule(file, proxyOptions, use) {

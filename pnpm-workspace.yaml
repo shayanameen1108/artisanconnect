@@ -13,9 +13,7 @@ catalogMode: prefer
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
+  void: 1.13.0
 
 overrides:
   vite@*: "catalog:"
-
-patchedDependencies:
-  void@1.2.1: patches/void@1.2.1.patch

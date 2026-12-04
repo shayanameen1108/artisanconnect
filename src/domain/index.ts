@@ -3,7 +3,6 @@
 // route are thin adapters onto its system entry points.
 
 import type { Section, SectionsApi } from "./section";
-import { runDueClocks, type ClockHandler } from "./clocks";
 import { accountsSection } from "./accounts";
 import { adminsSection, setUpFirstAdmin } from "./admins";
 import { marketplaceRulesSection } from "./accounts/rules";
@@ -12,27 +11,25 @@ import { conversationsSection } from "./conversations";
 import { dataRequestsSection } from "./data-requests";
 import { engagementsSection } from "./engagements";
 import { figuresSection } from "./figures";
-import { settleDisputesHoldingNothing } from "./engagements/dispute";
 import { invitationsSection } from "./invitations";
 import { jobsSection } from "./jobs";
 import { matchesSection } from "./matches";
 import { receivePaymentEvent } from "./payments";
 import { payoutsSection } from "./payouts";
 import { peopleSection } from "./standing/people";
-import { runPayouts } from "./payouts/run";
-import { sendWaitingRefunds } from "./refunds";
 import { createQueues, type QueueItemKind } from "./queues";
 import { profilesSection } from "./profiles";
 import { quotesSection } from "./quotes";
 import { reportsSection } from "./reports";
 import { regionsSection } from "./regions";
 import { reviewsSection } from "./reviews";
+import { collectClocks, createScheduledRunners, scheduledSections } from "./scheduled";
 import { signalsSection } from "./signals";
 import { availabilitySection } from "./regions/availability";
 import { supportSection } from "./support";
-import { emailTells, noticesSection } from "./tells";
+import { noticesSection } from "./tells";
 import { verificationSection } from "./verification";
-import { PORT_NAMES, type DomainConfig, type Ports, type Webhook } from "./ports";
+import { assertExactPorts, type DomainConfig, type Ports, type Webhook } from "./ports";
 
 /** Every section of the module. Each ticket adds its section here. */
 const sections = [
@@ -60,13 +57,20 @@ const sections = [
   verificationSection,
 ] as const satisfies readonly Section[];
 
+const scheduledClockKinds = new Set(Object.keys(collectClocks(scheduledSections)));
+for (const kind of Object.keys(collectClocks(sections))) {
+  if (!scheduledClockKinds.has(kind)) {
+    throw new Error(`Clock kind "${kind}" must be registered in src/domain/scheduled.ts`);
+  }
+}
+
 export type Domain = ReturnType<typeof createDomain>;
 
 /** Builds the module from its sections, on exactly its ports. */
 export function createDomain(ports: Ports, config: DomainConfig) {
   assertExactPorts(ports);
   const ctx = createContext(ports, config);
-  const clocks: Record<string, ClockHandler> = {};
+  const clocks = collectClocks(sections);
   const queueItemKinds: Record<string, QueueItemKind> = {};
   const api: Record<string, unknown> = {};
   for (const section of sections) {
@@ -75,10 +79,6 @@ export function createDomain(ports: Ports, config: DomainConfig) {
       throw new Error(`Section "${name}" is defined twice`);
     }
     api[section.name] = section.api(ctx);
-    for (const [kind, handler] of Object.entries(section.clocks ?? {})) {
-      if (kind in clocks) throw new Error(`Clock kind "${kind}" is defined twice`);
-      clocks[kind] = handler;
-    }
     for (const kind of section.queueItems ?? []) {
       if (kind.kind in queueItemKinds) {
         throw new Error(`Queue item kind "${kind.kind}" is defined twice`);
@@ -92,56 +92,13 @@ export function createDomain(ports: Ports, config: DomainConfig) {
     queues: createQueues(ctx, queueItemKinds),
     /** Entry points the platform calls, not a party. */
     system: {
-      /**
-       * Called by the every-minute cron. Also sends any Refund a command
-       * could not send, settles any Dispute left holding nothing, and sends
-       * any Tell's email that has not gone.
-       */
-      async runDueClocks() {
-        try {
-          return await runDueClocks(ctx, clocks);
-        } finally {
-          await sendWaitingRefunds(ctx).catch((error: unknown) => {
-            console.error("Refunds were not sent", error);
-          });
-          await settleDisputesHoldingNothing(ctx).catch((error: unknown) => {
-            console.error("Disputes holding nothing were not settled", error);
-          });
-          // Never in place of a clock's failure.
-          await emailTells(ctx).catch((error: unknown) => {
-            console.error("Tell emails did not go", error);
-          });
-        }
-      },
-      /**
-       * Also called by the every-minute cron: runs today's Payouts once their
-       * South African time of day has come, after the float check.
-       */
-      async runPayouts() {
-        try {
-          return await runPayouts(ctx);
-        } finally {
-          await emailTells(ctx).catch((error: unknown) => {
-            console.error("Tell emails did not go", error);
-          });
-        }
-      },
+      ...createScheduledRunners(ctx, clocks),
       /** Called by the payment webhook route with the request as it came. */
       receivePaymentEvent: (webhook: Webhook) => receivePaymentEvent(ctx, webhook),
       /** The deploy-time setup command: makes the first Admin. */
       setUpFirstAdmin: (input: { email: string }) => setUpFirstAdmin(ctx, input),
     },
   };
-}
-
-function assertExactPorts(ports: Ports) {
-  const given = Object.keys(ports).sort();
-  const expected = [...PORT_NAMES].sort();
-  if (given.join() !== expected.join()) {
-    throw new Error(
-      `The domain takes exactly the ports ${expected.join(", ")}; given ${given.join(", ")}`,
-    );
-  }
 }
 
 export type { Actor } from "./shared/actor";

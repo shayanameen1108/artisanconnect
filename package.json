@@ -4,16 +4,14 @@
   "type": "module",
   "sideEffects": false,
   "scripts": {
-    "deploy": "WORKER_TARGET=production void deploy --platform cloudflare",
-    "deploy:staging": "WORKER_TARGET=staging void deploy --platform cloudflare",
-    "deploy:production": "WORKER_TARGET=production void deploy --platform cloudflare",
-    "dev": "vp run db:migrate:local && vp dev",
+    "ready": "vp check && vp run check:tokens && vp run test:tooling && vp test run && vp build && vp run db:migrate:local && node scripts/ensure-local-env.mjs && vp run test:smoke",
+    "dev": "node scripts/ensure-local-env.mjs && vp run db:migrate:local && vp dev",
     "build": "vp build",
     "preview": "vp preview",
     "prepare": "vp config",
     "postinstall": "void prepare",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "node scripts/ensure-void-wrangler.mjs && wrangler d1 migrations apply DB --local -c .void-wrangler.jsonc --persist-to .void",
+    "db:migrate:local": "void db migrate",
     "test:smoke": "playwright test",
     "test:tooling": "node --test scripts/ensure-void-wrangler.test.mjs",
     "admin:setup": "node scripts/set-up-admin.mjs"
@@ -55,7 +53,7 @@
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "void": "1.2.1",
+    "void": "catalog:",
     "wrangler": "^4.152.0"
   },
   "devEngines": {

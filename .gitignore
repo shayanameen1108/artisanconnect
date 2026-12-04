@@ -24,6 +24,7 @@ dist-ssr
 .vinxi
 .tanstack
 .wrangler
+.cloudflare
 .vite
 .vitest
 .cache

@@ -29,13 +29,15 @@ const ENVIRONMENT_KEYS = [
   "preview_urls",
   // Production's custom domain.
   "routes",
+  // Workers AI is remote-only and scoped to deployed environments.
+  "ai",
   "vars",
   "ratelimits",
   "d1_databases",
   "r2_buckets",
 ];
 
-const SHARED_KEYS = ["observability", "upload_source_maps", "ai", "images", "send_email"];
+const SHARED_KEYS = ["observability", "upload_source_maps", "images", "send_email"];
 
 const environments: [string, EnvironmentConfig][] = (
   Object.entries(WORKER_ENVIRONMENTS) as [
@@ -50,13 +52,15 @@ function bindingNames(environment: EnvironmentConfig) {
       (binding) => binding[field],
     );
   return [
-    environment.ai?.binding,
+    "ai" in environment ? environment.ai.binding : undefined,
     environment.images?.binding,
     ...named("d1_databases", "binding"),
     ...named("r2_buckets", "binding"),
     ...named("send_email", "name"),
     ...named("ratelimits", "name"),
-  ].sort((a = "", b = "") => a.localeCompare(b));
+  ]
+    .filter((name): name is string => Boolean(name))
+    .sort((a, b) => a.localeCompare(b));
 }
 
 describe("the Worker", () => {
@@ -76,16 +80,13 @@ describe("the Worker", () => {
   });
 
   test.each(environments)(
-    "binds exactly D1, R2, Images, Workers AI, Email Sending, and a rate limit in %s",
-    (_, environment) => {
-      expect(bindingNames(environment)).toEqual([
-        "AI",
-        "DB",
-        "IMAGES",
-        "IP_LIMIT",
-        "R2",
-        "SEND_EMAIL",
-      ]);
+    "binds exactly ADR 0017 bindings in %s (with Workers AI scoped to deployed targets)",
+    (name, environment) => {
+      const expectedBindings =
+        name === "local"
+          ? ["DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"]
+          : ["AI", "DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"];
+      expect(bindingNames(environment)).toEqual(expectedBindings);
       expect(Object.keys(environment.vars as object).sort()).toEqual([
         "APP_URL",
         "ENVIRONMENT",

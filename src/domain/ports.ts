@@ -32,6 +32,16 @@ function assertAllPortsListed(
 ) {}
 assertAllPortsListed(true);
 
+export function assertExactPorts(ports: Ports) {
+  const given = Object.keys(ports).sort();
+  const expected = [...PORT_NAMES].sort();
+  if (given.join() !== expected.join()) {
+    throw new Error(
+      `The domain takes exactly the ports ${expected.join(", ")}; given ${given.join(", ")}`,
+    );
+  }
+}
+
 /** Settings the module is built with. Not ports: nothing goes out through them. */
 export type DomainConfig = {
   /** The web app's origin, which links in emails point to. */

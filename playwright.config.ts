@@ -1,25 +1,29 @@
 import { defineConfig } from "@playwright/test";
 
-// One worker: each seed writes the local D1 file the dev server also holds,
+// Google Chrome has no Linux arm64 build, so fall back to Playwright's Chromium there.
+const channel = process.platform === "linux" && process.arch === "arm64" ? undefined : "chrome";
+
+// One worker: each seed writes the local D1 file the preview server also holds,
 // and two writers at once lock it.
 export default defineConfig({
   testDir: "tests/e2e",
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
-  // A journey signs in several people, and a sign-in on a dev server that has
-  // just started may take 30 seconds (tests/e2e/support/helpers.ts).
+  retries: process.env.CI ? 2 : 0,
+  // A journey signs in several people and walks through multiple screens.
   timeout: 60_000,
   // A line per test, on CI too, where the default prints only dots.
   reporter: "list",
   use: {
     baseURL: "http://localhost:3000",
-    // The installed Chrome, so no browser download is needed.
-    channel: "chrome",
+    channel,
+    trace: "on-first-retry",
   },
   webServer: {
-    command: "vp run dev",
+    command: "vp preview --host localhost --port 3000 --strictPort",
     url: "http://localhost:3000",
-    reuseExistingServer: true,
+    reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    env: { VOID_INSPECTOR_PORT: "false" },
   },
 });
