@@ -2,8 +2,6 @@
 
 Cape Town marketplace for hiring verified Artisans (`artisanconnect.co.za`) running on Cloudflare Workers, TanStack Start, Vite+, Void, D1, R2, Images, Workers AI, Drizzle ORM, Better Auth, and shadcn/ui.
 
-Follow [`../STANDARDS.md`](../STANDARDS.md) for workspace-wide engineering standards, then this file, #111 on GitHub, [`CODING_STANDARDS.md`](CODING_STANDARDS.md), [`docs/adr/`](docs/adr/), and [`GLOSSARY.md`](GLOSSARY.md).
-
 ## Guardrails
 
 Stop and ask if a task would break any of these:
@@ -13,6 +11,7 @@ Stop and ask if a task would break any of these:
 - **Offline-first `vp run ready`**: keep `ai: { binding: "AI", remote: true }` scoped to `staging` and `production` targets (`cloudflare-environments.ts`) so local dev and PR CI `vp run ready` run offline without `CLOUDFLARE_API_TOKEN`.
 - **Exportable encrypted data, POPIA & secrets**: production D1 is backed up weekly as GPG-encrypted `.sql.gpg` artifacts (`D1_BACKUP_PUBLIC_KEY` + dedicated `CLOUDFLARE_D1_BACKUP_TOKEN`); R2 has no off-Cloudflare backup in v1 (documented accepted risk in [`docs/operations.md`](docs/operations.md#accepted-risks)). Never silently swallow POPIA R2 deletion failures. Never commit `.env` or secrets in code/config; production secrets live in Worker secrets (`vp exec void secret put`).
 - **Schema-pinned Better Auth**: keep `better-auth` exact-pinned (`1.7.12`); auth upgrades require a separate migration review.
+- **External changes**: Get owner approval before pushing branches, opening or merging pull requests, changing GitHub or Cloudflare settings, or triggering live deployments. Also ask before destructive data or migration changes and changes to deployed resource identities.
 
 ## Commands
 
