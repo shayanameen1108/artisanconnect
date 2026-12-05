@@ -5,6 +5,7 @@
 
 import { runDueClocks, type ClockHandler } from "./clocks";
 import { createContext, type Context } from "./context";
+import { finishErasureCleanups } from "./data-requests/cleanup";
 import { engagementsSection } from "./engagements";
 import { settleDisputesHoldingNothing } from "./engagements/dispute";
 import { jobsSection } from "./jobs";
@@ -45,7 +46,7 @@ export function createScheduledRunners(ctx: Context, clocks: Record<string, Cloc
     /**
      * Called by the every-minute cron. Also sends any Refund a command
      * could not send, settles any Dispute left holding nothing, and sends
-     * any Tell's email that has not gone.
+     * any Tell's email that has not gone, and completes pending erasures.
      */
     async runDueClocks() {
       try {
@@ -56,6 +57,9 @@ export function createScheduledRunners(ctx: Context, clocks: Record<string, Cloc
         });
         await settleDisputesHoldingNothing(ctx).catch((error: unknown) => {
           console.error({ what: "scheduled.disputes.settle_failed", error });
+        });
+        await finishErasureCleanups(ctx).catch((error: unknown) => {
+          console.error({ what: "scheduled.erasure.cleanup_failed", error });
         });
         // Never in place of a clock's failure.
         await emailTells(ctx).catch((error: unknown) => {

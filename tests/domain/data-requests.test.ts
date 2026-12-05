@@ -1,7 +1,10 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { createDomain } from "@/domain";
 import { visitor, type Actor, type AdminActor } from "@/domain/shared/actor";
 import type { CreatePayout } from "@/domain/ports";
-import { createHarness, type Harness } from "../support/harness";
+import { createScheduledSystem } from "@/domain/scheduled";
+import { createHarness, TEST_CONFIG, type Harness } from "../support/harness";
+import { photo } from "../support/verification";
 
 // An Account asks for a copy of its data or for its erasure (#141). Each is a
 // Data requests queue item: the Admin sends an export the Account downloads,
@@ -393,6 +396,63 @@ describe("asking for erasure", () => {
 });
 
 describe("erasing an Account", () => {
+  test("retries erasure files after an R2 outage and confirms erasure once", async () => {
+    const { domain, given, clock, ports, files, mailer } = await createHarness();
+    const admin = await given.admin();
+    const artisan = await given.matchableArtisan();
+    expect(
+      await domain.profiles.edit(artisan.actor, {
+        about: "I paint homes.",
+        keep: [],
+        add: [await photo()],
+      }),
+    ).toMatchObject({ ok: true });
+    const exported = await domain.dataRequests.request(artisan.actor, { kind: "copy" });
+    if (!exported.ok) throw new Error(exported.refusal.message);
+    await decided(domain, admin, "send-export");
+    const key = `data-exports/${exported.value.requestId}.json`;
+    const storedKeys = (await files.list()).objects.map((file) => file.key).sort();
+    expect(storedKeys).toContain(key);
+    expect(storedKeys.some((stored) => stored.endsWith("-thumbnail.webp"))).toBe(true);
+
+    const failDelete = vi
+      .fn<(keys: string[]) => Promise<void>>()
+      .mockRejectedValue(new Error("R2 unavailable"));
+    const failingFiles = new Proxy(files, {
+      get(target, property) {
+        if (property === "delete") return failDelete;
+        const value: unknown = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const failingPorts = { ...ports, files: failingFiles };
+    const confirmations = () =>
+      mailer
+        .sentTo(artisan.email)
+        .filter((email) => email.subject === "Your ArtisanConnect data is erased");
+    await domain.dataRequests.request(artisan.actor, { kind: "erasure" });
+    await decided(createDomain(failingPorts, TEST_CONFIG), admin, "erase");
+    expect(failDelete).toHaveBeenCalledOnce();
+    expect(failDelete.mock.calls[0]?.[0]?.toSorted()).toEqual(storedKeys);
+    expect(confirmations()).toHaveLength(0);
+    expect(await files.head(key)).not.toBeNull();
+
+    clock.advance({ minutes: 1 });
+    await createScheduledSystem(failingPorts, TEST_CONFIG).runDueClocks();
+    expect(failDelete).toHaveBeenCalledTimes(2);
+    expect(confirmations()).toHaveLength(0);
+
+    clock.advance({ minutes: 1 });
+    const scheduled = createScheduledSystem(ports, TEST_CONFIG);
+    await scheduled.runDueClocks();
+    expect((await files.list()).objects).toEqual([]);
+    expect(confirmations()).toHaveLength(1);
+
+    clock.advance({ minutes: 1 });
+    await scheduled.runDueClocks();
+    expect(confirmations()).toHaveLength(1);
+  });
+
   test("frees its Email, ends its password, and it never reopens", async () => {
     const harness = await createHarness();
     const { domain, given, mailer, clock } = harness;

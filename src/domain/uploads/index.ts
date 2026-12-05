@@ -177,7 +177,7 @@ export async function discardFiles(
 }
 
 /** Deletes R2 keys with one immediate retry; logs a structured Workers Logs error if deletion still fails. */
-export async function deleteKeysWithRetry(
+async function deleteKeysWithRetry(
   ctx: Context,
   keys: readonly string[],
   meta: { what: string } & Record<string, unknown>,

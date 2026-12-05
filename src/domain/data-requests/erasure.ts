@@ -9,6 +9,7 @@ import {
   authVerifications,
   dataRequests,
   engagements,
+  erasureCleanups,
   ledgerEntries,
   namesSent,
   notices,
@@ -18,7 +19,6 @@ import {
   supportRequests,
   verificationChecks,
 } from "../schema";
-import type { StoredFile } from "../uploads";
 
 // Erasure (#141, ADR 0021): the Admin anonymises a Closed Account once no
 // money is still owed to it. What names the person goes: its names, Email,
@@ -74,14 +74,18 @@ export async function stillOwedCents(
 
 /**
  * The writes that erase the Closed Account, each only if it is erased by
- * them; and the stored files and exports they leave nobody's, to delete once
- * committed.
+ * them. Save the R2 keys in the same batch before clearing their references.
  */
-export async function eraseWrites(
+export function eraseWrites(
   ctx: Context,
-  account: { id: string; email: string },
-): Promise<{ writes: Write[]; files: StoredFile[]; exports: string[] }> {
+  account: { id: string; email: string; requestId: string },
+): Write[] {
   const now = ctx.now();
+  const canErase = and(
+    eq(accounts.id, account.id),
+    isNotNull(accounts.closedAt),
+    isNull(accounts.erasedAt),
+  );
   const erasedNow = exists(
     ctx.db
       .select({ one: sql`1` })
@@ -91,22 +95,32 @@ export async function eraseWrites(
   const replaced = erasedAddress(account.id);
   const changePrefix = `change-email-otp-${account.email}-`;
 
-  const [edits, checks, exported] = await Promise.all([
-    ctx.db
-      .select({ photos: profileEdits.photos })
-      .from(profileEdits)
-      .where(eq(profileEdits.artisanId, account.id)),
-    ctx.db
-      .select({ files: verificationChecks.files })
-      .from(verificationChecks)
-      .where(eq(verificationChecks.artisanId, account.id)),
-    ctx.db
-      .select({ key: dataRequests.exportKey })
-      .from(dataRequests)
-      .where(and(eq(dataRequests.accountId, account.id), isNotNull(dataRequests.exportKey))),
-  ]);
-
-  const writes: Write[] = [
+  return [
+    ctx.db.insert(erasureCleanups).select(
+      ctx.db
+        .select({
+          requestId: sql<string>`${account.requestId}`.as("request_id"),
+          address: sql<string>`${account.email}`.as("address"),
+          keys: sql<string[]>`(
+            WITH files(value) AS (
+              SELECT file.value FROM ${profileEdits}, json_each(${profileEdits.photos}) AS file
+              WHERE ${profileEdits.artisanId} = ${account.id}
+              UNION ALL
+              SELECT file.value FROM ${verificationChecks}, json_each(${verificationChecks.files}) AS file
+              WHERE ${verificationChecks.artisanId} = ${account.id}
+            ), stored(key) AS (
+              SELECT json_extract(value, '$.key') FROM files
+              UNION SELECT json_extract(value, '$.thumbnailKey') FROM files
+              UNION SELECT ${dataRequests.exportKey} FROM ${dataRequests}
+              WHERE ${dataRequests.accountId} = ${account.id}
+            )
+            SELECT json_group_array(key) FROM stored WHERE key IS NOT NULL
+          )`.as("keys"),
+          retryAt: sql<Date>`${now.getTime()}`.as("retry_at"),
+        })
+        .from(accounts)
+        .where(canErase),
+    ),
     ctx.db
       .update(accounts)
       .set({
@@ -118,9 +132,7 @@ export async function eraseWrites(
         profileOutOfViewFor: null,
         erasedAt: now,
       })
-      .where(
-        and(eq(accounts.id, account.id), isNotNull(accounts.closedAt), isNull(accounts.erasedAt)),
-      ),
+      .where(canErase),
     ctx.db
       .update(authUsers)
       .set({ email: replaced, name: ERASED_NAME, image: null, updatedAt: now })
@@ -177,9 +189,4 @@ export async function eraseWrites(
       .set({ exportKey: null })
       .where(and(eq(dataRequests.accountId, account.id), erasedNow)),
   ];
-  return {
-    writes,
-    files: [...edits.flatMap((edit) => edit.photos), ...checks.flatMap((check) => check.files)],
-    exports: exported.flatMap((row) => (row.key ? [row.key] : [])),
-  };
 }
