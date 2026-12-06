@@ -2,7 +2,7 @@ import * as z from "zod";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { accountIdOf, type Actor } from "../shared/actor";
 import { firstProblem } from "../accounts/inputs";
-import { closeAccount, closedRefusal, closedState } from "../accounts/closing";
+import { closeAccount, closedRefusal } from "../accounts/closing";
 import type { Context, Write } from "../context";
 import { WITHDRAWN } from "../content/held";
 import { formatRands } from "../shared/money";
@@ -13,7 +13,7 @@ import { ok, refuse } from "../shared/result";
 import { accounts, authUsers, dataRequests, DATA_REQUEST_KINDS, queueItems } from "../schema";
 import { defineSection } from "../section";
 import { emailAddress, tell } from "../tells";
-import { discardFiles } from "../uploads";
+import { finishErasureCleanups } from "./cleanup";
 import { eraseWrites, stillOwedCents } from "./erasure";
 import { exportOf } from "./export";
 
@@ -106,29 +106,16 @@ const dataRequest = defineQueueItemKind("data.request", {
         }),
       ]);
     }
-    const erasing = await eraseWrites(ctx, { id: request.accountId, email: request.email });
     return ok({
-      writes: erasing.writes,
-      async afterCommit() {
-        // It may have reopened since the decision was offered: then nothing was erased.
-        if (!(await closedState(ctx, request.accountId))?.erasedAt) return;
-        await discardFiles(ctx, erasing.files);
-        if (erasing.exports.length > 0) {
-          await ctx.ports.files.delete(erasing.exports).catch(() => {});
-        }
-        // Sent at once and not kept, as the address is no longer held.
-        await ctx.ports.mailer
-          .send({
-            to: request.email,
-            subject: copy.email.dataErased,
-            text: [
-              "As you asked, your ArtisanConnect Account is erased: its names, Email, and password are gone, and it cannot be reopened.",
-              "We keep its money records, and its Reviews are shown without a name.",
-            ].join("\n\n"),
-          })
-          .catch((error: unknown) => {
-            console.error("The erasure email did not go", error);
-          });
+      writes: eraseWrites(ctx, {
+        id: request.accountId,
+        email: request.email,
+        requestId: request.id,
+      }),
+      afterCommit() {
+        return finishErasureCleanups(ctx, request.id).catch((error: unknown) => {
+          console.error({ what: "erasure.cleanup_failed", requestId: request.id, error });
+        });
       },
     });
   },

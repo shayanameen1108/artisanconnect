@@ -1,5 +1,6 @@
 import type { ContentReader, DomainConfig, Email, Mailer, Ports } from "@/domain";
 import { createDomain } from "@/domain";
+import { createScheduledSystem } from "@/domain/scheduled";
 import { createStoredFakePayments } from "@/domain/fakes/payments";
 import { workersAiContentReader } from "./content-reader";
 import { d1FakePaymentsStore } from "./fake-payments";
@@ -7,6 +8,11 @@ import { d1FakePaymentsStore } from "./fake-payments";
 /** The domain module, built from the Worker's bindings. */
 export function domainFromEnv(env: Env) {
   return createDomain(portsFromEnv(env), configFromEnv(env));
+}
+
+/** Scheduled clock/payout runners, built from the Worker's bindings without loading better-auth. */
+export function scheduledSystemFromEnv(env: Env) {
+  return createScheduledSystem(portsFromEnv(env), configFromEnv(env));
 }
 
 /** The domain's ports, from the Worker's bindings. */
@@ -17,8 +23,8 @@ export function portsFromEnv(env: Env): Ports {
     files: env.R2,
     images: env.IMAGES,
     clock: { now: () => new Date() },
-    // Local: do not call Workers AI (binding stays remote:true so vp dev can
-    // start). Unsures Hold for the Admin's Pre-check — same as when AI is down.
+    // Local: AI is omitted from the local Worker config so vp dev/preview/ready
+    // run offline without a Cloudflare token. Items Hold — same as when AI is down.
     contentReader: local ? localContentReader : workersAiContentReader(env.AI),
     payments: fakePaymentsFromEnv(env),
     mailer: local ? localMailbox : cloudflareMailer(env),

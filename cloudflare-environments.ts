@@ -1,19 +1,11 @@
 /** Staging / production / local Worker targets. Void forbids Wrangler named envs
  * (`CLOUDFLARE_ENV`); pick one flattened top-level target via `WORKER_TARGET`. */
 
-export const CLOUDFLARE_ACCOUNT_ID = "ab816378ce175deba8768e44d4c9478b";
-
 export const WORKER_SHARED = {
   upload_source_maps: true,
   observability: {
     enabled: true,
     issues: { enabled: true },
-  },
-  // Workers AI has no local simulation; remote:true matches Void/vektor.
-  // CI smoke and `vp dev` need CLOUDFLARE_API_TOKEN (or void cloudflare login).
-  ai: {
-    binding: "AI",
-    remote: true,
   },
   images: {
     binding: "IMAGES",
@@ -42,6 +34,8 @@ export const WORKER_ENVIRONMENTS = {
       {
         binding: "DB",
         database_name: "artisanconnect",
+        // Pin a local id so void db migrate, vp preview, and E2E seeds share one SQLite file.
+        database_id: "artisanconnect",
         migrations_dir: "./db/migrations",
       },
     ],
@@ -58,6 +52,10 @@ export const WORKER_ENVIRONMENTS = {
     workers_dev: true,
     preview_urls: false,
     routes: [],
+    ai: {
+      binding: "AI",
+      remote: true,
+    },
     vars: {
       ENVIRONMENT: "staging",
       MAIL_FROM: "ArtisanConnect <no-reply@artisanconnect.co.za>",
@@ -94,6 +92,10 @@ export const WORKER_ENVIRONMENTS = {
     workers_dev: false,
     preview_urls: false,
     routes: [{ pattern: "artisanconnect.co.za", custom_domain: true }],
+    ai: {
+      binding: "AI",
+      remote: true,
+    },
     vars: {
       ENVIRONMENT: "production",
       MAIL_FROM: "ArtisanConnect <no-reply@artisanconnect.co.za>",

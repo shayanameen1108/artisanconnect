@@ -1,8 +1,9 @@
+import * as z from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { notFound } from "@tanstack/react-router";
 import { visitor } from "@/domain/shared/actor";
-import type { FigurePeriod } from "@/domain/shared/periods";
-import type { QueueName } from "@/domain/shared/queue-names";
+import { FIGURE_PERIODS } from "@/domain/shared/periods";
+import { QUEUE_NAMES } from "@/domain/shared/queue-names";
 import {
   requestActor,
   requestDomain,
@@ -15,7 +16,7 @@ import {
 // refuses anyone but an Admin (ADR 0017).
 
 export const requestAdminCode = createServerFn({ method: "POST" })
-  .validator((input: { email: string; turnstileToken?: string }) => input)
+  .validator(z.object({ email: z.string(), turnstileToken: z.string().optional() }))
   .handler(async ({ data }) => {
     const refused = await turnstileRefusal(data.turnstileToken);
     if (refused) return refused;
@@ -25,7 +26,7 @@ export const requestAdminCode = createServerFn({ method: "POST" })
   });
 
 export const adminSignIn = createServerFn({ method: "POST" })
-  .validator((input: { email: string; code: string }) => input)
+  .validator(z.object({ email: z.string(), code: z.string() }))
   .handler(async ({ data }) => {
     const flood = await floodRefusal("code-entry");
     if (flood) return flood;
@@ -37,14 +38,14 @@ export const adminSignIn = createServerFn({ method: "POST" })
 
 /** The home stream of the eight queues, or of one. */
 export const getAdminHome = createServerFn({ method: "GET" })
-  .validator((input: { queue?: QueueName }) => input)
+  .validator(z.object({ queue: z.enum(QUEUE_NAMES).optional() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return orNotFound(await domain.queues.home(await requestActor(domain), data));
   });
 
 export const getQueueItem = createServerFn({ method: "GET" })
-  .validator((input: { itemId: string }) => input)
+  .validator(z.object({ itemId: z.string() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return orNotFound(await domain.queues.item(await requestActor(domain), data));
@@ -52,12 +53,12 @@ export const getQueueItem = createServerFn({ method: "GET" })
 
 export const decideQueueItem = createServerFn({ method: "POST" })
   .validator(
-    (input: {
-      itemId: string;
-      decision: string;
-      reason?: string;
-      fields?: Record<string, string>;
-    }) => input,
+    z.object({
+      itemId: z.string(),
+      decision: z.string(),
+      reason: z.string().optional(),
+      fields: z.record(z.string(), z.string()).optional(),
+    }),
   )
   .handler(async ({ data }) => {
     const domain = requestDomain();
@@ -67,13 +68,13 @@ export const decideQueueItem = createServerFn({ method: "POST" })
 /** Records the Admin's decision on one row of an item, such as one Verification check. */
 export const decideQueueRow = createServerFn({ method: "POST" })
   .validator(
-    (input: {
-      itemId: string;
-      rowId: string;
-      decision: string;
-      reason?: string;
-      fields?: Record<string, string>;
-    }) => input,
+    z.object({
+      itemId: z.string(),
+      rowId: z.string(),
+      decision: z.string(),
+      reason: z.string().optional(),
+      fields: z.record(z.string(), z.string()).optional(),
+    }),
   )
   .handler(async ({ data }) => {
     const domain = requestDomain();
@@ -82,7 +83,7 @@ export const decideQueueRow = createServerFn({ method: "POST" })
 
 /** Opens what an item, or one of its rows, shows only on a logged click. */
 export const openLoggedRead = createServerFn({ method: "POST" })
-  .validator((input: { itemId: string; read: string; rowId?: string }) => input)
+  .validator(z.object({ itemId: z.string(), read: z.string(), rowId: z.string().optional() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.queues.open(await requestActor(domain), data);
@@ -94,21 +95,21 @@ export const getAdmins = createServerFn({ method: "GET" }).handler(async () => {
 });
 
 export const inviteAdmin = createServerFn({ method: "POST" })
-  .validator((input: { email: string }) => input)
+  .validator(z.object({ email: z.string() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.admins.invite(await requestActor(domain), data);
   });
 
 export const removeAdmin = createServerFn({ method: "POST" })
-  .validator((input: { adminId: string }) => input)
+  .validator(z.object({ adminId: z.string() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.admins.remove(await requestActor(domain), data);
   });
 
 export const getAuditLog = createServerFn({ method: "GET" })
-  .validator((input: { before?: string }) => input)
+  .validator(z.object({ before: z.string().optional() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return orNotFound(await domain.admins.auditLog(await requestActor(domain), data));
@@ -116,7 +117,7 @@ export const getAuditLog = createServerFn({ method: "GET" })
 
 /** How the marketplace is doing over a period, with no targets (#142). */
 export const getFigures = createServerFn({ method: "GET" })
-  .validator((input: { period?: FigurePeriod }) => input)
+  .validator(z.object({ period: z.enum(FIGURE_PERIODS).optional() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return orNotFound(await domain.figures.read(await requestActor(domain), data));
@@ -125,13 +126,17 @@ export const getFigures = createServerFn({ method: "GET" })
 /** Every Region with its suburbs, for the Admin adding one (#142). */
 export const getAdminSuburbs = createServerFn({ method: "GET" }).handler(async () => {
   const domain = requestDomain();
-  const actor = await requestActor(domain);
-  if (actor.kind !== "admin") throw notFound();
-  return domain.regions.all(actor);
+  return orNotFound(await domain.regions.adminList(await requestActor(domain)));
 });
 
 export const addSuburb = createServerFn({ method: "POST" })
-  .validator((input: { name: string; regionId: string; despiteAlike?: boolean }) => input)
+  .validator(
+    z.object({
+      name: z.string(),
+      regionId: z.string(),
+      despiteAlike: z.boolean().optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.regions.addSuburb(await requestActor(domain), data);
@@ -144,7 +149,7 @@ export const getRulesVersions = createServerFn({ method: "GET" }).handler(async 
 });
 
 export const publishRules = createServerFn({ method: "POST" })
-  .validator((input: { summary: string }) => input)
+  .validator(z.object({ summary: z.string() }))
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.marketplaceRules.publish(await requestActor(domain), data);

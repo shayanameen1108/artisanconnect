@@ -1,9 +1,12 @@
+import * as z from "zod";
 import { createServerFn } from "@tanstack/react-start";
 import { notFound } from "@tanstack/react-router";
 import { requestActor, requestDomain } from "./session";
 
 // Payouts' server functions (#128): thin adapters onto the domain module,
 // which decides who may see and do what.
+
+const byArtisan = z.object({ artisanId: z.string() });
 
 /** A Payout the bank refused or sent back, which shows red (#129). */
 export function isStopped(state: string): state is "refused" | "sent-back" {
@@ -28,7 +31,7 @@ export const getUnpaidTotals = createServerFn({ method: "GET" }).handler(async (
 
 /** An Artisan's money history, for the Admin: each Release and every Payout of it. */
 export const getPayoutHistory = createServerFn({ method: "GET" })
-  .validator((input: { artisanId: string }) => input)
+  .validator(byArtisan)
   .handler(async ({ data }) => {
     const domain = requestDomain();
     const history = await domain.payouts.history(await requestActor(domain), data);
@@ -45,14 +48,14 @@ export const getFloat = createServerFn({ method: "GET" }).handler(async () => {
 });
 
 export const holdPayouts = createServerFn({ method: "POST" })
-  .validator((input: { artisanId: string }) => input)
+  .validator(byArtisan)
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.payouts.hold(await requestActor(domain), data);
   });
 
 export const liftPayoutHold = createServerFn({ method: "POST" })
-  .validator((input: { artisanId: string }) => input)
+  .validator(byArtisan)
   .handler(async ({ data }) => {
     const domain = requestDomain();
     return domain.payouts.lift(await requestActor(domain), data);

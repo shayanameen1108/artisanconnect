@@ -48,20 +48,13 @@ export const regionsSection = defineSection({
   api: (ctx) => ({
     /** Every Region, A to Z, each with its suburbs A to Z. Anyone may read them. */
     async all(_viewer: Actor) {
-      const [regionRows, suburbRows] = await Promise.all([
-        ctx.db.select().from(regions).orderBy(asc(regions.name)),
-        ctx.db
-          .select({ id: suburbs.id, name: suburbs.name, regionId: suburbs.regionId })
-          .from(suburbs)
-          .orderBy(asc(suburbs.name)),
-      ]);
-      return regionRows.map((region) => ({
-        id: region.id,
-        name: region.name,
-        suburbs: suburbRows
-          .filter((suburb) => suburb.regionId === region.id)
-          .map(({ id, name }) => ({ id, name })),
-      }));
+      return allRegions(ctx);
+    },
+
+    /** Every Region with its suburbs, for the Admin adding one; null for anyone else. */
+    async adminList(viewer: Actor) {
+      if (viewer.kind !== "admin") return null;
+      return allRegions(ctx);
     },
 
     /**
@@ -176,6 +169,24 @@ export const regionsSection = defineSection({
     },
   }),
 });
+
+/** Every Region, A to Z, each with its suburbs A to Z. */
+async function allRegions(ctx: Context) {
+  const [regionRows, suburbRows] = await Promise.all([
+    ctx.db.select().from(regions).orderBy(asc(regions.name)),
+    ctx.db
+      .select({ id: suburbs.id, name: suburbs.name, regionId: suburbs.regionId })
+      .from(suburbs)
+      .orderBy(asc(suburbs.name)),
+  ]);
+  return regionRows.map((region) => ({
+    id: region.id,
+    name: region.name,
+    suburbs: suburbRows
+      .filter((suburb) => suburb.regionId === region.id)
+      .map(({ id, name }) => ({ id, name })),
+  }));
+}
 
 /** The Regions an Artisan works in, A to Z. */
 function regionsOf(ctx: Context, artisanId: string) {

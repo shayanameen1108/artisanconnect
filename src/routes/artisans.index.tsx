@@ -207,6 +207,7 @@ function Filters({
       <Field orientation="horizontal">
         <Checkbox
           id="available"
+          aria-label={t.availableOnly}
           checked={search.available ?? false}
           onCheckedChange={(checked) => go({ available: checked ? true : undefined })}
         />

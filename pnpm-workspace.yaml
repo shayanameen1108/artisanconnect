@@ -1,27 +1,21 @@
-# `vp migrate` writes this so Vite and Vitest resolve to Vite+'s copies.
+# `vp migrate` writes the Vite+ catalog/overrides so Vite resolves to Vite+'s copy.
 # Upgrade with `vp upgrade`, then `vp migrate`.
-catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vitest: 5.0.5
-  vite-plus: 1.4.0
-overrides:
-  vite@*: "catalog:"
-  vitest@*: "catalog:"
-peerDependencyRules:
-  allowAny:
-    - vite
-    - vitest
-  allowedVersions:
-    vite: "*"
-    vitest: "*"
-# Their install scripts only check the platform binary each already ships.
 allowBuilds:
-  esbuild: false
-  workerd: false
-permissions:
-  "@tanstack/react-start":
-    skills: true
-  "@tanstack/react-table":
-    skills: true
-patchedDependencies:
-  void@1.2.1: patches/void@1.2.1.patch
+  better-sqlite3: false
+  esbuild: true
+  lightningcss: true
+  workerd: true
+
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+catalogMode: prefer
+
+catalog:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite-plus: 1.9.0
+  void: 1.13.0
+
+overrides:
+  "@esbuild-kit/core-utils>esbuild": 0.25.12
+  ws@8.21.0: 8.23.1
+  vite@*: "catalog:"

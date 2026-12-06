@@ -25,10 +25,22 @@ export const PORT_NAMES = [
 ] as const satisfies readonly (keyof Ports)[];
 
 // PORT_NAMES lists every port, not just some: this fails to compile otherwise.
-const listsEveryPort: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
-  ? true
-  : never = true;
-void listsEveryPort;
+function assertAllPortsListed(
+  _everyPortListed: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
+    ? true
+    : never,
+) {}
+assertAllPortsListed(true);
+
+export function assertExactPorts(ports: Ports) {
+  const given = Object.keys(ports).sort();
+  const expected = [...PORT_NAMES].sort();
+  if (given.join() !== expected.join()) {
+    throw new Error(
+      `The domain takes exactly the ports ${expected.join(", ")}; given ${given.join(", ")}`,
+    );
+  }
+}
 
 /** Settings the module is built with. Not ports: nothing goes out through them. */
 export type DomainConfig = {
