@@ -16,7 +16,6 @@ permissions:
 
 jobs:
   check:
-    name: Check
     runs-on: ubuntu-latest
     # A hung step fails within the hour, not at GitHub's six.
     timeout-minutes: 30
