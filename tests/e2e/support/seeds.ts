@@ -46,7 +46,11 @@ export async function quotedTwice(env: Env) {
       artisanId: artisan.actor.accountId,
     });
     if (!invited.ok) throw new Error(invited.refusal.message);
-    await make.sentQuote(artisan, jobId, { labour, materials });
+    await make.sentQuote(artisan, jobId, {
+      labour,
+      materials,
+      startOn: saDay(new Date(stamp + 30 * 24 * 60 * 60 * 1000)),
+    });
   }
   return { email: client.email, password: client.password, jobId };
 }
