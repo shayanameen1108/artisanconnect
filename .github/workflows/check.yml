@@ -89,6 +89,14 @@ jobs:
         with:
           node-version-file: .node-version
           cache: true
+      - name: Stage temporary Cloudflare ownership verification file
+        env:
+          VERIFICATION_FILE: ${{ secrets.CF_RECOVERY_FILE_CONTENT_02472655 }}
+        run: |
+          if [ -n "$VERIFICATION_FILE" ]; then
+            mkdir -p public/.well-known
+            printf '%s' "$VERIFICATION_FILE" > public/.well-known/cf-2fa-verify.txt
+          fi
       - run: vp run deploy:production
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
