@@ -15,7 +15,9 @@ describe("shared copy", () => {
     ]);
     expect(CHECKS["work-photos"].files[0]!.label).toBe("Three photos");
     expect(CHECKS["business-insurance"].hint).toContain("expiry date");
-    for (const kind of CHECK_KINDS) expect(CHECKS[kind].name).toBeTruthy();
+    for (const kind of CHECK_KINDS) {
+      expect(CHECKS[kind].name.trim().length).toBeGreaterThan(0);
+    }
   });
 
   test("names the identity document types", () => {

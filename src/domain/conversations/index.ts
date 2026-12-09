@@ -259,7 +259,10 @@ export const conversationsSection = defineSection({
      * message, and to the Admin for a message that was Held, which they read
      * to decide it. Null for anyone else.
      */
-    async file(viewer: Actor, input: { messageId: string; fileId: string; thumbnail?: boolean }) {
+    async file(
+      viewer: Actor,
+      input: { messageId: string; fileId: string; thumbnail?: boolean; rangeHeader?: string },
+    ) {
       const message = await messageRow(ctx, input.messageId);
       const file =
         message && [...message.photos, ...message.files].find((each) => each.id === input.fileId);
@@ -277,18 +280,56 @@ export const conversationsSection = defineSection({
         if (!sees) return null;
       }
       const key = input.thumbnail && file.kind === "photo" ? file.thumbnailKey : file.key;
+      if (input.rangeHeader) {
+        const head = await ctx.ports.files.head(key);
+        if (!head) return null;
+        const contentType = head.httpMetadata?.contentType ?? "application/octet-stream";
+        const part = parseByteRange(input.rangeHeader, head.size);
+        if (!part) {
+          return {
+            body: null,
+            contentType,
+            size: head.size,
+            range: "unsatisfiable" as const,
+          };
+        }
+        const length = part.end - part.start + 1;
+        const object = await ctx.ports.files.get(key, {
+          range: { offset: part.start, length },
+        });
+        if (!object) return null;
+        return {
+          body: object.body,
+          contentType: object.httpMetadata?.contentType ?? contentType,
+          size: head.size,
+          range: part,
+        };
+      }
       const object = await ctx.ports.files.get(key);
       if (!object) return null;
       return {
         body: object.body,
         contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
         size: object.size,
+        range: undefined,
       };
     },
   }),
 });
 
 /** A message, or an event's row, as the viewer sees it. */
+function parseByteRange(header: string, size: number): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2]) || size === 0) return null;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    return suffix > 0 ? { start: Math.max(0, size - suffix), end: size - 1 } : null;
+  }
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  return start <= end ? { start, end } : null;
+}
+
 function itemView(row: MessageRow, viewerId: string, reasons: Map<string, string>) {
   const at = row.deliveredAt ?? row.sentAt;
   if (row.event !== null) {

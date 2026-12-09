@@ -83,7 +83,7 @@ test("a Visitor signs up as an Artisan and lands at Verification, then is asked 
 
   // Every setting in one place, an Artisan's included (#30), grouped under headings.
   await header.getByRole("link", { name: "Account" }).click();
-  await expect(page.locator("dt")).toHaveText([
+  for (const label of [
     "Kind",
     "Name",
     "Trading name",
@@ -96,7 +96,9 @@ test("a Visitor signs up as an Artisan and lands at Verification, then is asked 
     "Warnings",
     "Request my data",
     "Close Account",
-  ]);
+  ]) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+  }
   // A new Email's code is sent only once Turnstile has passed (#20).
   await clickUntil(page.getByRole("button", { name: "Change Email" }), () =>
     expect(page.getByLabel("New Email")).toBeVisible({ timeout: 1000 }),

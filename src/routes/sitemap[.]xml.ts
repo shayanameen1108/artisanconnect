@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { visitor } from "@/domain/shared/actor";
 import { SERVICE_CATEGORIES } from "@/domain/shared/service-categories";
-import { requestActor, requestDomain } from "@/web/session";
+import { requestDomain } from "@/web/session";
 
 // What search engines may find: the landing page, Browse for each trade, and
 // every Profile anyone may open, so an Artisan's link is their marketing.
@@ -9,7 +10,7 @@ export const Route = createFileRoute("/sitemap.xml")({
     handlers: {
       GET: async ({ request }) => {
         const domain = requestDomain();
-        const profiles = await domain.profiles.listed(await requestActor(domain));
+        const profiles = await domain.profiles.listed(visitor);
         const origin = new URL(request.url).origin;
         const paths = [
           "/",
