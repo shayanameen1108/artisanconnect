@@ -1,17 +1,17 @@
 {
-  "extends": "./.void/tsconfig.json",
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["node_modules", "dist", ".wrangler", ".tanstack"],
+  "include": [".cloudflare/types/index.d.ts", "**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "dist", ".cloudflare/output", ".tanstack"],
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",
     "isolatedModules": true,
+    "verbatimModuleSyntax": true,
     "module": "ESNext",
     "paths": {
       "@/*": ["./src/*"]
     },
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "node", "void/env"],
+    "types": ["vite/client", "node", "@cloudflare/vitest-plugin/types"],
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,

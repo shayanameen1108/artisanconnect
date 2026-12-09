@@ -1,27 +1,73 @@
 # `vp migrate` writes this so Vite and Vitest resolve to Vite+'s copies.
 # Upgrade with `vp upgrade`, then `vp migrate`.
+allowBuilds:
+  better-sqlite3: false
+  esbuild: true
+  lightningcss: true
+  workerd: true
+
+catalogMode: prefer
+
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vitest: 5.0.5
-  vite-plus: 1.4.0
+  "@axe-core/playwright": ^4.14.1
+  "@base-ui/react": ^1.9.0
+  "@cloudflare/vite-plugin": 2.0.0
+  "@cloudflare/vitest-plugin": 1.11.1
+  "@fontsource-variable/geist": ^5.3.0
+  "@playwright/test": ^1.65.2
+  "@tailwindcss/vite": ^4.3.5
+  "@tanstack/react-form": ^1.33.6
+  "@tanstack/react-router": 1.170.46
+  "@tanstack/react-router-devtools": 1.167.2
+  "@tanstack/react-start": 1.170.0
+  "@tanstack/react-table": ^9.3.1
+  "@types/node": ^26.6.11
+  "@types/react": ^19.3.3
+  "@types/react-dom": ^19.3.0
+  "@vitejs/plugin-react": ^6.3.1
+  better-auth: 1.7.30
+  cf: 1.0.0
+  class-variance-authority: ^0.7.1
+  cn: ^0.5.2
+  drizzle-kit: 0.31.11
+  drizzle-orm: 0.45.4
+  lucide-react: ^1.87.0
+  miniflare: 5.20261207.1
+  next-themes: ^0.4.6
+  react: ^19.3.1
+  react-day-picker: ^10.0.2
+  react-dom: ^19.3.1
+  recharts: 3.10.1
+  shadcn: ^4.23.1
+  sonner: ^2.0.8
+  tailwindcss: ^4.3.5
+  tw-animate-css: ^1.4.0
+  typescript: ^7.0.2
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vite-plus: 1.9.0
+  vitest: 5.1.2
+  zod: ^4.6.7
+
 overrides:
+  "@esbuild-kit/core-utils>esbuild": 0.25.12
+  ws@8.21.0: 8.23.1
   vite@*: "catalog:"
   vitest@*: "catalog:"
-peerDependencyRules:
-  allowAny:
-    - vite
-    - vitest
-  allowedVersions:
-    vite: "*"
-    vitest: "*"
-# Their install scripts only check the platform binary each already ships.
-allowBuilds:
-  esbuild: false
-  workerd: false
+
 permissions:
   "@tanstack/react-start":
     skills: true
   "@tanstack/react-table":
     skills: true
-patchedDependencies:
-  void@1.2.1: patches/void@1.2.1.patch
+
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+
+minimumReleaseAgeExclude:
+  - "@cloudflare/build-output-utils@1.0.0"
+  - "@cloudflare/config@1.0.0"
+  - "@cloudflare/runtime-types@1.0.0"
+  - "@cloudflare/vite-plugin@2.0.0"
+  - "@cloudflare/vitest-plugin@1.11.1"
+  - cf@1.0.0
+  - miniflare@5.20261207.0 || 5.20261207.1

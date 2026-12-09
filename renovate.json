@@ -1,0 +1,72 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "group:vitePlus"],
+  "timezone": "UTC",
+  "schedule": ["before 4am on Monday"],
+  "dependencyDashboard": { "enabled": false },
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "packageRules": [
+    {
+      "matchPackageNames": ["vite-plus", "@voidzero-dev/vite-plus-core"],
+      "prBodyNotes": [
+        "Before merging, check that the `vite` alias matches `npm view vite-plus@<version> dependencies.vite`. Run `vp migrate` on this branch if they differ."
+      ]
+    },
+    {
+      "matchPackageNames": [
+        "cf",
+        "@cloudflare/vite-plugin",
+        "@cloudflare/vitest-plugin",
+        "miniflare"
+      ],
+      "groupName": "Cloudflare toolchain",
+      "prBodyNotes": [
+        "Verify `vp run ready`, preview build dry-run, and any Worker `compatibilityDate` impact before merging."
+      ]
+    },
+    {
+      "matchPackageNames": ["better-auth"],
+      "groupName": "Better Auth",
+      "prBodyNotes": ["Auth upgrades require a separate schema/migration review before merging."]
+    },
+    {
+      "matchDatasources": ["node-version"],
+      "versioning": "node",
+      "groupName": "Node.js LTS"
+    },
+    {
+      "matchDepTypes": ["engines"],
+      "matchPackageNames": ["node"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "matchPackageNames": ["@types/node"],
+      "versioning": "node",
+      "groupName": "Node.js LTS"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": [
+        "!better-auth",
+        "!cf",
+        "!@cloudflare/vite-plugin",
+        "!@cloudflare/vitest-plugin",
+        "!miniflare",
+        "!vite-plus",
+        "!@voidzero-dev/vite-plus-core",
+        "!vitest",
+        "!@vitest/*",
+        "!node",
+        "!@types/node"
+      ],
+      "groupName": "non-major npm dependencies"
+    }
+  ]
+}

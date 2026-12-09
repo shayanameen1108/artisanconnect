@@ -23,9 +23,20 @@ const CODE_EMAIL_SUBJECT: Record<CodePurpose, string> = copy.email.codeSubject;
 export function createAuth(ctx: Context) {
   const ac = createAccessControl(defaultStatements);
   const noPermissions = ac.newRole({ user: [], session: [] });
+  const allowedHosts = ctx.config.allowedAuthHosts;
+  const trustedOrigins = ctx.config.trustedAuthOrigins;
+  const authSecrets = ctx.config.authSecrets;
   return betterAuth({
-    baseURL: ctx.config.appUrl,
-    secret: ctx.config.authSecret,
+    baseURL:
+      allowedHosts && allowedHosts.length > 0
+        ? {
+            allowedHosts: [...allowedHosts],
+            fallback: ctx.config.appUrl,
+          }
+        : ctx.config.appUrl,
+    ...(trustedOrigins && trustedOrigins.length > 0 ? { trustedOrigins: [...trustedOrigins] } : {}),
+    secret: ctx.config.authSecret || authSecrets?.[0]?.value,
+    ...(authSecrets && authSecrets.length > 0 ? { secrets: [...authSecrets] } : {}),
     database: drizzleAdapter(ctx.db, {
       provider: "sqlite",
       schema: {

@@ -1,0 +1,19 @@
+// Creates a gitignored root `.env` from `docs/local.env.example` with fresh
+// random local secrets when one does not already exist, so `vp run test:smoke`
+// and local dev run offline on a clean checkout without manual setup.
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const envPath = path.join(root, ".env");
+
+if (!existsSync(envPath)) {
+  const example = readFileSync(path.join(root, "docs/local.env.example"), "utf8");
+  const secret = () => randomBytes(32).toString("base64");
+  const populated = example
+    .replace(/^BETTER_AUTH_SECRETS=.*$/m, `BETTER_AUTH_SECRETS=1:${secret()}`)
+    .replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${secret()}`)
+    .replace(/^PAYMENTS_WEBHOOK_SECRET=.*$/m, `PAYMENTS_WEBHOOK_SECRET=${secret()}`);
+  writeFileSync(envPath, populated, { mode: 0o600 });
+}

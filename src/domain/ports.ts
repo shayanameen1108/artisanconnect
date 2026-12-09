@@ -25,17 +25,41 @@ export const PORT_NAMES = [
 ] as const satisfies readonly (keyof Ports)[];
 
 // PORT_NAMES lists every port, not just some: this fails to compile otherwise.
-const listsEveryPort: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
-  ? true
-  : never = true;
-void listsEveryPort;
+function assertAllPortsListed(
+  _everyPortListed: [Exclude<keyof Ports, (typeof PORT_NAMES)[number]>] extends [never]
+    ? true
+    : never,
+) {}
+assertAllPortsListed(true);
+
+export function assertExactPorts(ports: Ports) {
+  const given = Object.keys(ports).sort();
+  const expected = [...PORT_NAMES].sort();
+  if (given.join() !== expected.join()) {
+    throw new Error(
+      `The domain takes exactly the ports ${expected.join(", ")}; given ${given.join(", ")}`,
+    );
+  }
+}
+
+/** One versioned entry from BETTER_AUTH_SECRETS for zero-downtime key rotation. */
+export type AuthSecretVersion = {
+  version: number;
+  value: string;
+};
 
 /** Settings the module is built with. Not ports: nothing goes out through them. */
 export type DomainConfig = {
   /** The web app's origin, which links in emails point to. */
   appUrl: string;
-  /** Signs session cookies. */
+  /** Signs session cookies (or serves as legacy fallback when authSecrets is set). */
   authSecret: string;
+  /** Versioned keys for Better Auth secret rotation (first entry signs new payloads). */
+  authSecrets?: readonly AuthSecretVersion[];
+  /** Host allowlist for Better Auth dynamic baseURL (e.g. Cloudflare Workers preview URLs). */
+  allowedAuthHosts?: readonly string[];
+  /** Origin allowlist for Better Auth CSRF/origin validation across preview and deployed hosts. */
+  trustedAuthOrigins?: readonly string[];
   /** When the daily Payout run goes, as a South African time of day: "10:00". */
   payoutRunTime: string;
 };
