@@ -269,7 +269,6 @@ export async function exportOf(ctx: Context, accountId: string) {
 
 /** A Job or Quote less why the Content check Held it, which is for the Admin. */
 function withoutAdminNote<Row extends { heldFor: string | null }>(row: Row): Omit<Row, "heldFor"> {
-  const { heldFor, ...own } = row;
-  void heldFor;
+  const { heldFor: _heldFor, ...own } = row;
   return own;
 }

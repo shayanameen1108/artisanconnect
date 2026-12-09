@@ -9,21 +9,17 @@ lerna-debug.log*
 
 node_modules
 dist
-dist-ssr
 *.local
 
-# Environment files. Void uses a single root `.env` (see docs/local.env.example).
+# Environment files. Never commit local secrets (see docs/local.env.example).
 .env
 .env.*
 .dev.vars
 .dev.vars.*
 
 # Framework and tool output
-.output
-.nitro
-.vinxi
 .tanstack
-.wrangler
+.cloudflare
 .vite
 .vitest
 .cache
@@ -55,9 +51,3 @@ playwright/.cache
 
 # Agent worktrees
 .worktrees
-.void-wrangler.jsonc
-.void
-.wrangler-home
-
-# Claude Code skill mirrors (canonical skills live in .agents/skills)
-.claude

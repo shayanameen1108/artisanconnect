@@ -1,82 +1,71 @@
 # ArtisanConnect
 
-A marketplace for hiring verified Artisans in Cape Town: TanStack Start on Cloudflare Workers, with D1, R2, and shadcn/ui (Base UI). Live at https://artisanconnect.co.za.
+A marketplace for hiring verified Artisans in Cape Town: TanStack Start on Cloudflare Workers (`cf@1.0.0`), with D1, R2, Cloudflare Images, Workers AI, Cloudflare Email Sending, and shadcn/ui (Base UI). Live at https://artisanconnect.co.za.
 
 Each thing is written down once:
 
-| What                      | Where                                                                         |
-| ------------------------- | ----------------------------------------------------------------------------- |
-| What the product does     | #111 on GitHub, then `docs/adr/`                                              |
-| The words it uses         | `GLOSSARY.md`                                                                 |
-| How code is judged        | `CODING_STANDARDS.md`                                                         |
-| What agents need          | `AGENTS.md`                                                                   |
-| Bindings and environments | `void.config.ts` / `void.lock.json` (targets in `cloudflare-environments.ts`) |
-| Secrets                   | `env.ts` + `docs/local.env.example` → `.env`                                  |
-| Colours, radius, and type | `src/styles.css`                                                              |
-| Every word the app shows  | `src/web/copy.ts`                                                             |
+| What                      | Where                                                  |
+| ------------------------- | ------------------------------------------------------ |
+| What the product does     | #111 on GitHub, then `docs/adr/`                       |
+| The words it uses         | `GLOSSARY.md`                                          |
+| How code is judged        | `CODING_STANDARDS.md`                                  |
+| What agents need          | `AGENTS.md`                                            |
+| Operations & runbooks     | `docs/operations.md`                                   |
+| Bindings and environments | `cloudflare.config.ts` + `cloudflare.resources.json`   |
+| Secrets                   | `worker-env.d.ts` + `docs/local.env.example` -> `.env` |
+| Colours, radius, and type | `src/styles.css`                                       |
+| Every word the app shows  | `src/web/copy.ts`                                      |
 
 ## Setup
 
-[Vite+](https://viteplus.dev) (`vp`) runs everything: it uses the Node in `.node-version` and the pnpm in `package.json`, and ships Vite, Vitest, Oxlint, and Oxfmt as one set, pinned in `pnpm-workspace.yaml`. `vp install` also sets up the pre-commit hook, which checks what is staged. `postinstall` runs `void prepare` for Void codegen. Run Void's own commands through `vp exec void ...`; its docs ship in `node_modules/void/docs/` (start with `guide/quickstart.md` and `reference/cli.md`). Dependencies pin known-good versions rather than tracking latest tags. Better Auth stays on its existing schema-compatible version; auth upgrades require a separate migration review.
+[Vite+](https://viteplus.dev) (`vp` `1.9.0`) runs development, builds, formatting, linting, typechecking, and Vitest using the Node pinned in `.node-version` (`26.14.0`) and `pnpm` pinned in `package.json` `devEngines` (`12.28.0`). `pnpm install` sets up `.vite-hooks/pre-commit` (`vp config`) and generates `.cloudflare/types/index.d.ts` (`cf workers types`).
 
 ```sh
 curl -fsSL https://vite.plus | bash   # once per machine
 vp install
-cp docs/local.env.example .env        # then set BETTER_AUTH_SECRET and PAYMENTS_WEBHOOK_SECRET
-vp run dev                            # applies local D1 migrations, then http://localhost:3000; mail at /dev/mail
+vp run dev                            # creates .env if missing, applies local D1 migrations, starts http://localhost:3000; mail at /dev/mail
 ```
 
-Workers AI has no local simulation (`ai.remote: true` in `cloudflare-environments.ts`). Locally and in CI, `vp dev` / smoke need `CLOUDFLARE_API_TOKEN` (or `vp exec void cloudflare login`) so the remote AI proxy can start. When `ENVIRONMENT=local`, the Content check uses a stand-in reader (same idea as the local mailbox) and Holds what patterns do not refuse, for the Admin's Pre-check.
+Local development and offline CI require **zero Cloudflare credentials**: `AI` is omitted in `local`/`development`/`test` modes (`cloudflare.config.ts`) and scoped strictly to deployed targets (`preview`, `staging`, `production`). When `ENVIRONMENT=local`, the Content check uses a stand-in reader (Items Hold for Admin Pre-check) and email stays in memory at `/dev/mail`.
 
-`.env` is local development only: never commit it and never upload it. In production, each non-`VITE_*` key in `env.ts` is a Worker secret set with `vp exec void secret put`; the plaintext `vars` in `cloudflare-environments.ts` stay as the native config exception (site key, sender, URLs) without moving remote values. This app has no `VITE_*` client keys today; any added later take their production value from the build/deploy shell — builds ignore `VITE_*` values in `.env`. Server code keeps its injected domain-port `Env` shape (`worker-env.d.ts`) — native Cloudflare env access per target, not a `void/env` refactor.
+`.env` / `.dev.vars` are local development only: never commit them. In staging and production, runtime secrets (`BETTER_AUTH_SECRETS`, `TURNSTILE_SECRET_KEY`, `PAYMENTS_WEBHOOK_SECRET`) live in GA per-Worker secrets via `pnpm cf workers secrets update`.
 
 ## Scripts
 
 ```sh
-vp check                  # format, lint, and type check (vp check --fix to fix)
+vp run ready              # offline gate: cf:types, vp check, check:tokens, vp test run, vp run build, cf deploy --prebuilt --dry-run
+vp check                  # Oxfmt, Oxlint (type-aware), and TypeScript check (`vp check --fix` to fix)
 vp run check:tokens       # every colour and size is a token from src/styles.css
-vp test                   # Vitest in the Workers runtime, on local D1 and R2
-vp run test:tooling       # node:test checks for the repo's own scripts
-vp run test:smoke         # Playwright against the local app, in the installed Chrome
-vp run db:generate        # a migration from src/domain/schema.ts
-vp run deploy:staging     # void deploy to artisanconnect-staging
-vp run deploy:production  # void deploy to artisanconnect-production (custom domain)
-vp run admin:setup you@example.com [--env staging|production]   # the first Admin
+vp test run               # Vitest in local workerd via @cloudflare/vitest-plugin@1.11.1 against cloudflare.config.ts
+vp run db:migrate:local   # apply db/migrations/ to local D1 (.cloudflare/state/v3) via cf d1 migrations apply --local
+vp run build              # production build (.cloudflare/output/v1)
+vp run build:local        # local-mode build for vp preview / Playwright E2E
+vp run build:preview      # preview build (CLOUDFLARE_PREVIEW_BUILD=true vp build --mode preview)
+vp run build:staging      # staging build (vp build --mode staging)
+vp run test:smoke         # offline Playwright E2E + light/dark/320px axe suite against built local preview
+vp run db:generate        # generate a Drizzle SQL migration from src/domain/schema.ts
+vp run admin:setup you@example.com [--env staging|production]   # create the first Admin
 ```
-
-CI (`.github/workflows/check.yml`) runs check, check:tokens, test, build, and test:smoke on every pull request and push to `main`, then deploys a push to `main` (see Deploying).
 
 ## Architecture
 
 Every rule lives in `src/domain`, built from sections with exactly seven ports: D1, R2, Images, a clock, a content reader, a payment adapter, and a mailer (ADR 0017, ADR 0018).
 
-- **Clocks** are rows in `due_clocks`; the every-minute cron runs the due ones, each once, however late.
+- **Worker entrypoint** (`src/server.ts`) delegates HTTP requests to `@tanstack/react-start/server-entry` and the every-minute cron (`* * * * *`) to `scheduledSystemFromEnv(env)`.
+- **Clocks** are rows in `due_clocks`; the every-minute cron runs due clocks, waiting refunds, disputes holding nothing, durable POPIA erasure R2 cleanups (`erasure_cleanups`), Tells emails, and daily payouts.
 - **Money** is append-only `ledger_entries`, written in one D1 batch per event.
-- **Payments** use the fake adapter (`src/domain/fakes/payments.ts`) in every environment: no money moves at launch.
-- **Sign-in** is better-auth inside the `accounts` section, never mounted as HTTP. Server functions check Turnstile and the `IP_LIMIT` rate limit before a command runs.
-- **Admins** sign in with an Email code (ADR 0015); every decision and logged read goes to `audit_log` in the same batch.
+- **Payments** use the fake adapter (`src/domain/fakes/payments.ts`) in every environment at launch: no real money moves yet.
+- **Sign-in** is Better Auth `1.7.30` inside `src/domain/accounts/` (never mounted as HTTP), supporting versioned key rotation (`BETTER_AUTH_SECRETS`) and host-safe `baseURL.allowedHosts` / `trustedOrigins` for PR previews and staging. Server functions enforce Turnstile and `IP_LIMIT` rate limiting before running commands.
+- **Email** sends via Cloudflare Email Sending's native `SEND_EMAIL` binding from `noreply@mail.artisanconnect.co.za` on deployed environments (and in-memory `/dev/mail` locally).
+- **Admins** sign in with an Email code (ADR 0015); every decision and logged read writes to `audit_log` in the same batch.
 - **Queues** are the Admin's eight, each item kind declared with `defineQueueItemKind` (`src/domain/queues.ts`).
-- **Tells** are `notices` rows written with the event; their email goes after the commit, retried by the cron.
 
-Tests drive the module through `tests/support/harness.ts`: real local D1 and R2, with a fake clock, content reader, payment adapter, and mailer.
+Tests drive the module through `tests/support/harness.ts`: real local Miniflare D1 and R2 via `@cloudflare/vitest-plugin@1.11.1`, with a fake clock, content reader, payment adapter, and mailer.
 
-## Deploying
+## Deploying & backups
 
-GitHub Actions deploys. Once `check` passes on a push to `main`, `deploy-staging` runs `vp run deploy:staging`, then `deploy-production` waits in the `production` environment until a reviewer approves it in the run (Actions → the run → Review deployments) and runs `vp run deploy:production` on the same commit. Each environment deploys one run at a time. Both jobs use the `CLOUDFLARE_API_TOKEN` secret and the `CLOUDFLARE_ACCOUNT_ID` variable.
-
-Void does not support Wrangler named environments (`CLOUDFLARE_ENV` is rejected on deploy). This app keeps three flattened Worker targets in `cloudflare-environments.ts`; `WORKER_TARGET=staging|production` picks one into `void.config.ts` (unset = local). Bindings and resource IDs live there and in `void.lock.json`.
-
-Wrangler still runs `d1 migrations apply` and D1 admin because existing history lives in its `d1_migrations` table and `--persist-to .void` state; Void's own migration history (`_void_migrations`) is not a drop-in replacement. For those commands, `scripts/ensure-void-wrangler.mjs` materializes `.void-wrangler.jsonc` through Void's public `voidPlugin()` factory — synchronous, no server — and fails closed when it cannot.
-
-Both environments are on the account in `void.config.ts`. The first deploy of an environment provisions its D1 and R2, so deploy before relying on remote data, set its secrets, then make its first Admin:
-
-```sh
-vp exec void cloudflare login
-WORKER_TARGET=staging vp exec void deploy --platform cloudflare
-WORKER_TARGET=staging vp exec void secret put BETTER_AUTH_SECRET   # and each server key in env.ts
-vp run admin:setup you@example.com --env staging
-```
+GitHub Actions (`.github/workflows/check.yml`, `.github/workflows/preview-cleanup.yml`, `.github/workflows/backup.yml`) handles offline checks, isolated PR branch previews (`cf previews deploy --prebuilt`), `staging` -> required-reviewer `production` deploys (`cf d1 time-travel get-bookmark`, `cf d1 migrations apply <UUID>`, `cf deploy --prebuilt`), and daily `age`-encrypted D1 backups to a Bucket-Locked R2 bucket with weekly automated off-host `sqlite3 -bail` restore verification. See [`docs/operations.md`](docs/operations.md) for the complete inventory, secret rotation procedure, and recovery commands.
 
 ## UI
 
-shadcn/ui is set up as **base-nova** (`components.json`); its packages stay at the versions shadcn's components ask for, so recharts is pinned at 3.10.1, the version its chart asks for. Add a component with `vp exec shadcn add <name>` (the installed CLI, not `@latest`); when its CLI cannot install dependencies, add them with `vp add <package>`. Forms are TanStack Form on shadcn's Field (`src/components/form.tsx`); pages load through route loaders and reload after each action.
+shadcn/ui is set up as **base-nova** (`components.json`); its packages stay at the versions shadcn's components ask for, so `recharts` is pinned at `3.10.1`. Add a component with `vp exec shadcn add <name>` (the installed CLI, not `@latest`); when its CLI cannot install dependencies, add them with `vp add <package>`. Forms are TanStack Form on shadcn's Field (`src/components/form.tsx`); pages load through route loaders and reload after each action.

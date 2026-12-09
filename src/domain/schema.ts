@@ -453,6 +453,20 @@ export const dataRequests = sqliteTable(
   ],
 );
 
+/** Files and the confirmation address retained only until erasure cleanup completes. */
+export const erasureCleanups = sqliteTable(
+  "erasure_cleanups",
+  {
+    requestId: text("request_id")
+      .primaryKey()
+      .references(() => dataRequests.id),
+    address: text("address").notNull(),
+    keys: text("keys", { mode: "json" }).$type<string[]>().notNull(),
+    retryAt: instant("retry_at").notNull(),
+  },
+  (table) => [index("erasure_cleanups_due").on(table.retryAt, table.requestId)],
+);
+
 /** What a Report may be about (#136, #138). */
 export const REPORT_SUBJECTS = ["job", "quote", "message", "profile", "review"] as const;
 

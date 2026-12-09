@@ -1,0 +1,18 @@
+{
+  "workerName": "artisanconnect-production",
+  "customDomain": "artisanconnect.co.za",
+  "productionD1Name": "artisanconnect-production",
+  "productionD1Id": "3874eb0d-f6f5-4d2d-992e-96381a3d21e6",
+  "productionR2Bucket": "artisanconnect-production",
+  "stagingWorkerName": "artisanconnect-staging",
+  "stagingD1Name": "artisanconnect-staging",
+  "stagingD1Id": "658d50d5-6b9f-4d92-afe8-6e1e80570c82",
+  "stagingR2Bucket": "artisanconnect-staging",
+  "stagingUrl": "https://artisanconnect-staging.weathered-shadow-5138.workers.dev",
+  "previewD1Name": "artisanconnect-preview",
+  "previewR2Bucket": "artisanconnect-preview",
+  "localWorkerName": "artisanconnect",
+  "localD1Name": "artisanconnect",
+  "localD1Id": "00000000-0000-4000-8000-000000000001",
+  "localR2Bucket": "artisanconnect"
+}

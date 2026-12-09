@@ -1,0 +1,120 @@
+name: Daily D1 Backup & Weekly Restore Verify
+
+on:
+  schedule:
+    # Daily at 01:23 UTC for live customer D1 database; weekly restore check runs Sundays.
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CF_SEND_TELEMETRY: "false"
+  AGE_VERSION: "1.4.0"
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: backup-write
+    outputs:
+      object_key: ${{ steps.backup.outputs.object_key }}
+      run_verify: ${{ steps.schedule.outputs.run_verify }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Decide whether to run weekly off-host restore verification
+        id: schedule
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$(date -u +%u)" = "7" ]; then
+            echo "run_verify=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "run_verify=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Install age v${{ env.AGE_VERSION }} and rclone
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq rclone
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" -o /tmp/age.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+          rm -rf /tmp/age /tmp/age.tar.gz
+          age --version
+          rclone version
+      - name: Export D1 SQL, encrypt with age public key, and upload to locked R2 bucket
+        id: backup
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_BACKUP_TOKEN: ${{ secrets.CLOUDFLARE_D1_BACKUP_TOKEN }}
+          BACKUP_AGE_PUBLIC_KEY: ${{ vars.BACKUP_AGE_PUBLIC_KEY }}
+          R2_BACKUP_ENDPOINT: ${{ vars.R2_BACKUP_ENDPOINT }}
+          R2_BACKUP_BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+        run: bash .github/scripts/backup-d1.sh
+      - name: Record backup summary
+        run: |
+          {
+            echo "### Daily D1 Backup Uploaded"
+            echo "- Object key: \`${{ steps.backup.outputs.object_key }}\`"
+            echo "- Encrypted size: ${{ steps.backup.outputs.bytes }} bytes"
+            echo "- Weekly restore check queued: ${{ steps.schedule.outputs.run_verify }}"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Ping dead-man's-switch daily backup heartbeat
+        if: success()
+        env:
+          BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
+        run: |
+          if [ -z "${BACKUP_HEARTBEAT_URL:-}" ]; then
+            echo "BACKUP_HEARTBEAT_URL not configured; skipping daily backup heartbeat."
+            exit 0
+          fi
+          curl --silent --show-error --fail --retry 3 --retry-delay 2 \
+            --max-time 15 --request POST "$BACKUP_HEARTBEAT_URL"
+
+  verify-restore:
+    # Separate job & environment holding read-only R2 credentials and the age
+    # private key so backup upload jobs never have decryption or admin access.
+    # Runs every Sunday (UTC) and on manual workflow_dispatch.
+    if: needs.backup.outputs.run_verify == 'true'
+    needs: backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backup-restore-verify
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install age v${{ env.AGE_VERSION }}, jq, rclone, and sqlite3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq rclone sqlite3
+          curl -fsSL "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" -o /tmp/age.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+          rm -rf /tmp/age /tmp/age.tar.gz
+      - name: Download latest encrypted D1 export from R2, decrypt, and verify SQLite restore
+        env:
+          BACKUP_AGE_PRIVATE_KEY: ${{ secrets.BACKUP_AGE_PRIVATE_KEY }}
+          R2_BACKUP_ENDPOINT: ${{ vars.R2_BACKUP_ENDPOINT }}
+          R2_BACKUP_BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+          R2_RESTORE_ACCESS_KEY_ID: ${{ secrets.R2_RESTORE_ACCESS_KEY_ID }}
+          R2_RESTORE_SECRET_ACCESS_KEY: ${{ secrets.R2_RESTORE_SECRET_ACCESS_KEY }}
+          R2_OBJECT_KEY: ${{ needs.backup.outputs.object_key }}
+          MIN_EXPECTED_TABLES: "20"
+        run: bash .github/scripts/verify-d1-restore.sh
+      - name: Ping dead-man's-switch weekly restore heartbeat on verified restore
+        if: success()
+        env:
+          BACKUP_RESTORE_HEARTBEAT_URL: ${{ secrets.BACKUP_RESTORE_HEARTBEAT_URL }}
+          BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
+        run: |
+          heartbeat_url=${BACKUP_RESTORE_HEARTBEAT_URL:-${BACKUP_HEARTBEAT_URL:-}}
+          if [ -z "$heartbeat_url" ]; then
+            echo "No restore heartbeat URL configured; skipping dead-man's-switch heartbeat."
+            exit 0
+          fi
+          curl --silent --show-error --fail --retry 3 --retry-delay 2 \
+            --max-time 15 --request POST "$heartbeat_url"

@@ -1,5 +1,15 @@
-import { describe, expect, test } from "vite-plus/test";
-import { WORKER_ENVIRONMENTS, WORKER_SHARED } from "../cloudflare-environments";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import cloudflareConfig, {
+  CUSTOM_DOMAIN,
+  LOCAL_D1_ID,
+  LOCAL_R2_BUCKET,
+  PRODUCTION_D1_ID,
+  PRODUCTION_R2_BUCKET,
+  STAGING_D1_ID,
+  STAGING_R2_BUCKET,
+  STAGING_WORKER_NAME,
+  WORKER_NAME,
+} from "../cloudflare.config";
 import { createDomain, type Ports } from "@/domain";
 import { createHarness, TEST_CONFIG } from "./support/harness";
 
@@ -8,6 +18,46 @@ import { createHarness, TEST_CONFIG } from "./support/harness";
 // the ones ADR 0017 names, and nothing else exists that could become a path.
 // An allowlist, never a denylist: a denylist would itself be knowledge of the
 // other product.
+
+const ISOLATION_ENV_KEYS = [
+  "CLOUDFLARE_PREVIEW_D1_ID",
+  "CLOUDFLARE_PREVIEW_R2_BUCKET",
+  "CLOUDFLARE_PREVIEW_APP_URL",
+  "CLOUDFLARE_PREVIEW_TURNSTILE_SITE_KEY",
+  "CLOUDFLARE_STAGING_D1_ID",
+  "CLOUDFLARE_STAGING_R2_BUCKET",
+] as const;
+
+afterEach(() => {
+  for (const key of ISOLATION_ENV_KEYS) {
+    delete process.env[key];
+  }
+});
+
+function resolveWorker(ctx: { mode: string | undefined; isPreview: boolean }) {
+  return cloudflareConfig(ctx).worker;
+}
+
+function bindingNamesByKind(worker: ReturnType<typeof resolveWorker>) {
+  const textVars: string[] = [];
+  const secretVars: string[] = [];
+  const serviceBindings: string[] = [];
+  for (const [key, binding] of Object.entries(worker.env)) {
+    if (!binding) continue;
+    if (binding.type === "text") {
+      textVars.push(key);
+    } else if (binding.type === "secret") {
+      secretVars.push(key);
+    } else {
+      serviceBindings.push(key);
+    }
+  }
+  return {
+    textVars: textVars.sort(),
+    secretVars: secretVars.sort(),
+    serviceBindings: serviceBindings.sort(),
+  };
+}
 
 describe("the domain module", () => {
   test("cannot be built with any other port", async () => {
@@ -19,74 +69,32 @@ describe("the domain module", () => {
   });
 });
 
-type EnvironmentConfig = typeof WORKER_SHARED &
-  (typeof WORKER_ENVIRONMENTS)[keyof typeof WORKER_ENVIRONMENTS];
+describe("the Worker (cloudflare.config.ts)", () => {
+  const modes = [
+    ["local", { mode: "local", isPreview: false }],
+    ["test", { mode: "test", isPreview: false }],
+    ["preview", { mode: "preview", isPreview: true }],
+    ["staging", { mode: "staging", isPreview: false }],
+    ["production", { mode: "production", isPreview: false }],
+  ] as const;
 
-/** Every key a Worker environment may have; anything else could be a path out. */
-const ENVIRONMENT_KEYS = [
-  "name",
-  "workers_dev",
-  "preview_urls",
-  // Production's custom domain.
-  "routes",
-  "vars",
-  "ratelimits",
-  "d1_databases",
-  "r2_buckets",
-];
+  test.each(modes)(
+    "binds exactly ADR 0017 bindings in %s (with Workers AI scoped to deployed targets)",
+    (name, ctx) => {
+      const worker = resolveWorker(ctx);
+      const { serviceBindings, textVars, secretVars } = bindingNamesByKind(worker);
+      const expectedBindings =
+        name === "local" || name === "test"
+          ? ["DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"]
+          : ["AI", "DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"];
 
-const SHARED_KEYS = ["observability", "upload_source_maps", "ai", "images", "send_email"];
-
-const environments: [string, EnvironmentConfig][] = (
-  Object.entries(WORKER_ENVIRONMENTS) as [
-    keyof typeof WORKER_ENVIRONMENTS,
-    (typeof WORKER_ENVIRONMENTS)[keyof typeof WORKER_ENVIRONMENTS],
-  ][]
-).map(([name, environment]) => [name, { ...WORKER_SHARED, ...environment }]);
-
-function bindingNames(environment: EnvironmentConfig) {
-  const named = (key: "d1_databases" | "r2_buckets" | "send_email" | "ratelimits", field: string) =>
-    ((environment[key] as Record<string, string>[] | undefined) ?? []).map(
-      (binding) => binding[field],
-    );
-  return [
-    environment.ai?.binding,
-    environment.images?.binding,
-    ...named("d1_databases", "binding"),
-    ...named("r2_buckets", "binding"),
-    ...named("send_email", "name"),
-    ...named("ratelimits", "name"),
-  ].sort((a = "", b = "") => a.localeCompare(b));
-}
-
-describe("the Worker", () => {
-  test("has exactly local, staging, and production", () => {
-    expect(environments.map(([name]) => name)).toEqual(["local", "staging", "production"]);
-  });
-
-  test("has no configuration but what ADR 0017 needs", () => {
-    expect(Object.keys(WORKER_SHARED).filter((key) => !SHARED_KEYS.includes(key as never))).toEqual(
-      [],
-    );
-    for (const [, environment] of Object.entries(WORKER_ENVIRONMENTS)) {
-      expect(
-        Object.keys(environment).filter((key) => !ENVIRONMENT_KEYS.includes(key as never)),
-      ).toEqual([]);
-    }
-  });
-
-  test.each(environments)(
-    "binds exactly D1, R2, Images, Workers AI, Email Sending, and a rate limit in %s",
-    (_, environment) => {
-      expect(bindingNames(environment)).toEqual([
-        "AI",
-        "DB",
-        "IMAGES",
-        "IP_LIMIT",
-        "R2",
-        "SEND_EMAIL",
+      expect(serviceBindings).toEqual(expectedBindings);
+      expect(secretVars).toEqual([
+        "BETTER_AUTH_SECRET",
+        "PAYMENTS_WEBHOOK_SECRET",
+        "TURNSTILE_SECRET_KEY",
       ]);
-      expect(Object.keys(environment.vars as object).sort()).toEqual([
+      expect(textVars).toEqual([
         "APP_URL",
         "ENVIRONMENT",
         "MAIL_FROM",
@@ -96,20 +104,113 @@ describe("the Worker", () => {
     },
   );
 
-  test("gives each environment its own D1 and R2", () => {
-    const databases = environments.map(([, e]) => e.d1_databases[0]?.database_name);
-    const buckets = environments.map(([, e]) => e.r2_buckets[0]?.bucket_name);
+  test("preserves live production and staging identities and isolates every target's D1 and R2", () => {
+    const local = resolveWorker({ mode: "local", isPreview: false });
+    const preview = resolveWorker({ mode: "preview", isPreview: true });
+    const staging = resolveWorker({ mode: "staging", isPreview: false });
+    const production = resolveWorker({ mode: "production", isPreview: false });
 
-    expect(new Set(databases).size).toBe(3);
-    expect(new Set(buckets).size).toBe(3);
+    expect(production.name).toBe(WORKER_NAME);
+    expect(production.domains).toEqual([CUSTOM_DOMAIN]);
+    expect(production.workersDev).toBe(false);
+    expect(production.previewUrls).toBe(false);
+    expect(production.env.DB).toMatchObject({ id: PRODUCTION_D1_ID });
+    expect(production.env.R2).toMatchObject({ name: PRODUCTION_R2_BUCKET });
+
+    expect(staging.name).toBe(STAGING_WORKER_NAME);
+    expect(staging.workersDev).toBe(true);
+    expect(staging.previewUrls).toBe(false);
+    expect(staging.env.DB).toMatchObject({ id: STAGING_D1_ID });
+    expect(staging.env.R2).toMatchObject({ name: STAGING_R2_BUCKET });
+
+    expect(local.env.DB).toMatchObject({ id: LOCAL_D1_ID });
+    expect(local.env.R2).toMatchObject({ name: LOCAL_R2_BUCKET });
+
+    const d1Names = [local, preview, staging, production].map((w) => w.env.DB.name);
+    const r2Names = [local, preview, staging, production].map((w) => w.env.R2.name);
+    expect(new Set(d1Names).size).toBe(4);
+    expect(new Set(r2Names).size).toBe(4);
   });
 
-  test("keeps Workers Logs, and reports every failure and logged error to Workers Issues", () => {
-    expect(WORKER_SHARED.observability).toEqual({ enabled: true, issues: { enabled: true } });
+  test("never points preview APP_URL at the production custom domain", () => {
+    const defaultPreview = resolveWorker({ mode: "preview", isPreview: true });
+    expect(defaultPreview.env.APP_URL).toMatchObject({
+      type: "text",
+      value: `https://preview-${WORKER_NAME}.workers.dev`,
+    });
+    expect(defaultPreview.env.APP_URL.value).not.toContain(CUSTOM_DOMAIN);
+
+    process.env.CLOUDFLARE_PREVIEW_APP_URL =
+      "https://pr-42-artisanconnect-production.example.workers.dev";
+    const explicitPreview = resolveWorker({ mode: "preview", isPreview: true });
+    expect(explicitPreview.env.APP_URL).toMatchObject({
+      type: "text",
+      value: "https://pr-42-artisanconnect-production.example.workers.dev",
+    });
   });
 
-  test("runs due clocks every minute", () => {
-    expect(cronSource).toMatch(/export const cron = "\* \* \* \* \*"/);
+  test.each([
+    [
+      "preview -> production D1",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_D1_ID",
+      PRODUCTION_D1_ID,
+      /Preview deployments cannot bind to the production D1/,
+    ],
+    [
+      "preview -> production R2",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_R2_BUCKET",
+      PRODUCTION_R2_BUCKET,
+      /Preview deployments cannot bind to the production R2/,
+    ],
+    [
+      "preview -> staging D1",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_D1_ID",
+      STAGING_D1_ID,
+      /Preview deployments cannot bind to the staging D1/,
+    ],
+    [
+      "preview -> staging R2",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_R2_BUCKET",
+      STAGING_R2_BUCKET,
+      /Preview deployments cannot bind to the staging R2/,
+    ],
+    [
+      "staging -> production D1",
+      { mode: "staging", isPreview: false },
+      "CLOUDFLARE_STAGING_D1_ID",
+      PRODUCTION_D1_ID,
+      /Staging deployments cannot bind to the production D1/,
+    ],
+    [
+      "staging -> production R2",
+      { mode: "staging", isPreview: false },
+      "CLOUDFLARE_STAGING_R2_BUCKET",
+      PRODUCTION_R2_BUCKET,
+      /Staging deployments cannot bind to the production R2/,
+    ],
+  ] as const)("refuses %s resource binding collision", (_label, ctx, envKey, value, pattern) => {
+    process.env[envKey] = value;
+    expect(() => resolveWorker(ctx)).toThrow(pattern);
+  });
+
+  test("omits string entrypoint in test mode and uses ./src/server.ts otherwise", () => {
+    expect(resolveWorker({ mode: "test", isPreview: false }).entrypoint).toBeUndefined();
+    expect(resolveWorker({ mode: "production", isPreview: false }).entrypoint).toBe(
+      "./src/server.ts",
+    );
+    expect(resolveWorker({ mode: "staging", isPreview: false }).entrypoint).toBe("./src/server.ts");
+    expect(resolveWorker({ mode: "preview", isPreview: true }).entrypoint).toBe("./src/server.ts");
+  });
+
+  test("keeps Workers Logs, reports errors to Workers Issues, and runs due clocks every minute", () => {
+    const production = resolveWorker({ mode: "production", isPreview: false });
+    expect(production.observability).toEqual({ enabled: true, issues: { enabled: true } });
+    expect(production.triggers).toEqual([{ type: "scheduled", schedule: "* * * * *" }]);
+    expect(sources["../src/server.ts"]).toMatch(/async scheduled\(/);
   });
 });
 
@@ -119,13 +220,6 @@ const sources = import.meta.glob<string>("../src/**/*.{ts,tsx}", {
   import: "default",
   eager: true,
 });
-const cronSource = Object.values(
-  import.meta.glob<string>("../crons/**/*.ts", {
-    query: "?raw",
-    import: "default",
-    eager: true,
-  }),
-).join("\n");
 
 describe("the code", () => {
   test("keeps the domain able to be read by web, but never the other way", () => {
