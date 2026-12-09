@@ -131,7 +131,7 @@ export default defineConfig({
         },
       },
       "build:local": {
-        command: "vp build --mode local",
+        command: "vp build --mode e2e",
       },
       "build:preview": {
         command: "CLOUDFLARE_PREVIEW_BUILD=true vp build --mode preview",
