@@ -51,7 +51,9 @@ export default defineConfig(({ mode, isPreview }) => {
   const preview = isPreview || mode === "preview";
   const staging = !preview && mode === "staging";
   const local =
-    !preview && !staging && (mode === "development" || mode === "e2e" || mode === "test");
+    !preview &&
+    !staging &&
+    (mode === "development" || mode === "local" || mode === "e2e" || mode === "test");
   const production = !preview && !staging && !local;
 
   const previewD1Id = process.env.CLOUDFLARE_PREVIEW_D1_ID?.trim();
