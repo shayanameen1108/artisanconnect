@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CF_SEND_TELEMETRY: "false"
 
 jobs:
   check:
@@ -12,85 +19,265 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The v1 tag is frozen and no longer moves.
-      - uses: voidzero-dev/setup-vp@v1.21.2
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      # The v1 tag is frozen and no longer moves. Reads .node-version automatically.
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp check
-      - run: vp run check:tokens
-      # Materialize gitignored .void-wrangler.jsonc for Vitest's cloudflareTest pool
-      # and for local D1 migrate (void prepare alone is not enough in CI).
-      - run: node scripts/ensure-void-wrangler.mjs
-      - run: vp run test:tooling
-      - run: vp test run
-      - run: vp build
-      - run: |
-          cp docs/local.env.example .env
-          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
-          sed -i "s|^PAYMENTS_WEBHOOK_SECRET=.*|PAYMENTS_WEBHOOK_SECRET=$(openssl rand -base64 32)|" .env
-      # Workers AI is remote:true, so the dev server needs a Cloudflare token
-      # for the remote proxy. Playwright's own server on Linux never exits,
-      # so the step would hang.
-      - run: |
-          vp run db:migrate:local
-          nohup vp dev > dev-server.log 2>&1 &
-          for i in $(seq 1 60); do curl -sf -o /dev/null http://localhost:3000 && exit 0; sleep 2; done
-          cat dev-server.log
-          exit 1
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      - run: vp run test:smoke
-        timeout-minutes: 15
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Run offline checks, tests, production build, and deploy dry-run
+        run: vp run ready
+      - name: Verify local D1 migrations apply cleanly
+        run: vp run db:migrate:local
+      - name: Verify preview build and preview deploy dry-run offline
+        run: |
+          vp run build:preview
+          pnpm cf previews deploy --prebuilt --dry-run --preview-name ci-dry-run
+      - name: Verify staging build and staging deploy dry-run offline
+        run: |
+          vp run build:staging
+          pnpm cf deploy --prebuilt --mode staging --dry-run
+      - name: Run offline Playwright E2E and accessibility smoke tests
+        run: vp run test:smoke
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
-  deploy-staging:
-    # Only from main, and only once every check above has passed.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  preview:
+    # Isolated per-branch Worker previews on non-fork pull requests only.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: preview
+    concurrency:
+      group: preview-${{ github.head_ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
+          cache: true
+      - name: Guard preview bindings against production and staging D1 and R2
+        env:
+          CLOUDFLARE_PREVIEW_D1_ID: ${{ vars.CLOUDFLARE_PREVIEW_D1_ID }}
+          CLOUDFLARE_PREVIEW_R2_BUCKET: ${{ vars.CLOUDFLARE_PREVIEW_R2_BUCKET }}
+        run: |
+          prod_d1_id=$(jq -er '.productionD1Id' cloudflare.resources.json)
+          prod_r2_bucket=$(jq -er '.productionR2Bucket' cloudflare.resources.json)
+          staging_d1_id=$(jq -er '.stagingD1Id' cloudflare.resources.json)
+          staging_r2_bucket=$(jq -er '.stagingR2Bucket' cloudflare.resources.json)
+          if [ -z "${CLOUDFLARE_PREVIEW_D1_ID:-}" ]; then
+            echo "::error::Set environment variable CLOUDFLARE_PREVIEW_D1_ID to a dedicated preview D1 UUID before deploying PR previews." >&2
+            exit 1
+          fi
+          if [ "$CLOUDFLARE_PREVIEW_D1_ID" = "$prod_d1_id" ] || [ "$CLOUDFLARE_PREVIEW_D1_ID" = "$staging_d1_id" ]; then
+            echo "::error::Refusing to run preview migrations or deploy against production or staging D1 ($CLOUDFLARE_PREVIEW_D1_ID)." >&2
+            exit 1
+          fi
+          if [ "${CLOUDFLARE_PREVIEW_R2_BUCKET:-}" = "$prod_r2_bucket" ] || [ "${CLOUDFLARE_PREVIEW_R2_BUCKET:-}" = "$staging_r2_bucket" ]; then
+            echo "::error::Refusing to bind preview deployment to production or staging R2 bucket ($CLOUDFLARE_PREVIEW_R2_BUCKET)." >&2
+            exit 1
+          fi
+      - name: Apply D1 migrations to dedicated preview database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PREVIEW_D1_ID: ${{ vars.CLOUDFLARE_PREVIEW_D1_ID }}
+        run: pnpm cf d1 migrations apply "$CLOUDFLARE_PREVIEW_D1_ID" --dir ./db/migrations
+      - name: Build preview output (CLOUDFLARE_PREVIEW_BUILD=true)
+        env:
+          CLOUDFLARE_PREVIEW_D1_ID: ${{ vars.CLOUDFLARE_PREVIEW_D1_ID }}
+          CLOUDFLARE_PREVIEW_R2_BUCKET: ${{ vars.CLOUDFLARE_PREVIEW_R2_BUCKET }}
+          CLOUDFLARE_PREVIEW_APP_URL: ${{ vars.CLOUDFLARE_PREVIEW_APP_URL }}
+          CLOUDFLARE_PREVIEW_TURNSTILE_SITE_KEY: ${{ vars.CLOUDFLARE_PREVIEW_TURNSTILE_SITE_KEY }}
+        run: vp run build:preview
+      - name: Deploy isolated branch preview via cf previews deploy --prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_SECRETS_JSON: ${{ secrets.PREVIEW_SECRETS_JSON }}
+        run: |
+          args=(--prebuilt)
+          secrets_file=""
+          cleanup() {
+            if [ -n "$secrets_file" ]; then
+              rm -f -- "$secrets_file"
+            fi
+          }
+          trap cleanup EXIT
+          if [ -n "${PREVIEW_SECRETS_JSON:-}" ]; then
+            secrets_file=$(mktemp)
+            chmod 600 "$secrets_file"
+            printf '%s\n' "$PREVIEW_SECRETS_JSON" >"$secrets_file"
+            args+=(--secrets-file "$secrets_file")
+          fi
+          pnpm cf previews deploy "${args[@]}"
+
+  staging:
+    # Deploy to staging first; production gates behind GitHub required reviewers
+    # after staging succeeds.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
       name: staging
       url: https://artisanconnect-staging.weathered-shadow-5138.workers.dev
-    # One deploy at a time; a newer push waits rather than racing the older one.
     concurrency:
       group: staging
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.21.2
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      - name: Guard against deploying a stale main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Refusing to deploy stale commit $GITHUB_SHA; main is at $remote_sha." >&2
+            exit 1
+          fi
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp run deploy:staging
+      - name: Guard staging bindings against production D1 and R2
+        id: staging-meta
+        env:
+          CLOUDFLARE_STAGING_D1_ID: ${{ vars.CLOUDFLARE_STAGING_D1_ID }}
+          CLOUDFLARE_STAGING_R2_BUCKET: ${{ vars.CLOUDFLARE_STAGING_R2_BUCKET }}
+        run: |
+          prod_d1_id=$(jq -er '.productionD1Id' cloudflare.resources.json)
+          prod_r2_bucket=$(jq -er '.productionR2Bucket' cloudflare.resources.json)
+          staging_d1_id=${CLOUDFLARE_STAGING_D1_ID:-$(jq -er '.stagingD1Id' cloudflare.resources.json)}
+          staging_r2_bucket=${CLOUDFLARE_STAGING_R2_BUCKET:-$(jq -er '.stagingR2Bucket' cloudflare.resources.json)}
+          staging_url=${STAGING_URL:-$(jq -er '.stagingUrl' cloudflare.resources.json)}
+          if [ "$staging_d1_id" = "$prod_d1_id" ]; then
+            echo "::error::Refusing to run staging migrations or deploy against production D1 ($prod_d1_id)." >&2
+            exit 1
+          fi
+          if [ "$staging_r2_bucket" = "$prod_r2_bucket" ]; then
+            echo "::error::Refusing to bind staging deployment to production R2 bucket ($prod_r2_bucket)." >&2
+            exit 1
+          fi
+          echo "d1_id=$staging_d1_id" >>"$GITHUB_OUTPUT"
+          echo "url=$staging_url" >>"$GITHUB_OUTPUT"
+      - name: Build staging output via vp build --mode staging (cloudflare/cf#532 workaround)
+        env:
+          CLOUDFLARE_STAGING_D1_ID: ${{ steps.staging-meta.outputs.d1_id }}
+          CLOUDFLARE_STAGING_R2_BUCKET: ${{ vars.CLOUDFLARE_STAGING_R2_BUCKET }}
+        run: vp run build:staging
+      - name: Capture staging D1 Time Travel bookmark before migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        run: |
+          bookmark_output=$(pnpm cf d1 time-travel get-bookmark "${{ steps.staging-meta.outputs.d1_id }}")
+          echo "$bookmark_output"
+          {
+            echo "### Pre-migration Staging D1 Time Travel Bookmark"
+            echo '```'
+            echo "$bookmark_output"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Apply backward-compatible D1 migrations to staging by UUID
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm cf d1 migrations apply "${{ steps.staging-meta.outputs.d1_id }}" --dir ./db/migrations
+      - name: Deploy prebuilt staging Worker via cf deploy --prebuilt --mode staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_STAGING_D1_ID: ${{ steps.staging-meta.outputs.d1_id }}
+          CLOUDFLARE_STAGING_R2_BUCKET: ${{ vars.CLOUDFLARE_STAGING_R2_BUCKET }}
+        run: pnpm cf deploy --prebuilt --mode staging --force
+      - name: Verify live staging GET /
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL || steps.staging-meta.outputs.url }}
+        run: |
+          curl --silent --show-error --fail --retry 5 --retry-delay 2 \
+            "${STAGING_URL%/}/" >/dev/null
 
-  deploy-production:
-    # The same commit, once staging took it. The production environment waits for a reviewer.
-    needs: deploy-staging
+  deploy:
+    # Serialized production deploy: only from main (or manual dispatch on main tip),
+    # after check + staging pass, gated by GitHub required reviewers on `production`.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [check, staging]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
       name: production
       url: https://artisanconnect.co.za
+    # One production deploy at a time; a newer push waits rather than racing.
     concurrency:
       group: production
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.21.2
         with:
-          node-version-file: .node-version
+          persist-credentials: false
+      - name: Guard against deploying a stale main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$remote_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Refusing to deploy stale commit $GITHUB_SHA; main is at $remote_sha." >&2
+            exit 1
+          fi
+      - uses: voidzero-dev/setup-vp@v1.22.0
+        with:
           cache: true
-      - run: vp run deploy:production
+      - name: Resolve production D1 UUID and URL from cloudflare.resources.json
+        id: cf-meta
+        run: |
+          d1_id=$(jq -er '.productionD1Id' cloudflare.resources.json)
+          domain=$(jq -er '.customDomain' cloudflare.resources.json)
+          echo "d1_id=$d1_id" >>"$GITHUB_OUTPUT"
+          echo "url=https://$domain" >>"$GITHUB_OUTPUT"
+      - name: Build production output via vp build (cloudflare/cf#532 workaround)
+        run: vp build
+      - name: Capture D1 Time Travel bookmark before migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        run: |
+          bookmark_output=$(pnpm cf d1 time-travel get-bookmark "${{ steps.cf-meta.outputs.d1_id }}")
+          echo "$bookmark_output"
+          {
+            echo "### Pre-migration D1 Time Travel Bookmark"
+            echo '```'
+            echo "$bookmark_output"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Apply backward-compatible D1 migrations by UUID
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm cf d1 migrations apply "${{ steps.cf-meta.outputs.d1_id }}" --dir ./db/migrations
+      - name: Deploy prebuilt Worker via cf deploy --prebuilt
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm cf deploy --prebuilt --force
+      - name: Verify live production GET /
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL || steps.cf-meta.outputs.url }}
+        run: |
+          curl --silent --show-error --fail --retry 5 --retry-delay 2 \
+            "${PRODUCTION_URL%/}/" >/dev/null
