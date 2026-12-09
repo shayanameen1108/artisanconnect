@@ -170,6 +170,11 @@ export default defineConfig(({ mode, isPreview }) => {
         APP_URL: bindings.text(appUrl),
         PAYOUT_RUN_TIME: bindings.text("09:00"),
         TURNSTILE_SITE_KEY: bindings.text(turnstileSiteKey),
+        // Runtime Worker secrets (loaded from `.dev.vars` / `.env` locally;
+        // managed via `cf workers secrets` in deployed environments).
+        BETTER_AUTH_SECRET: bindings.secret(),
+        TURNSTILE_SECRET_KEY: bindings.secret(),
+        PAYMENTS_WEBHOOK_SECRET: bindings.secret(),
         DB: dbBinding,
         R2: bindings.r2({ name: r2Bucket }),
         IMAGES: bindings.images(),

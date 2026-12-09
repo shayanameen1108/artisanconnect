@@ -40,17 +40,21 @@ function resolveWorker(ctx: { mode: string | undefined; isPreview: boolean }) {
 
 function bindingNamesByKind(worker: ReturnType<typeof resolveWorker>) {
   const textVars: string[] = [];
+  const secretVars: string[] = [];
   const serviceBindings: string[] = [];
   for (const [key, binding] of Object.entries(worker.env)) {
     if (!binding) continue;
     if (binding.type === "text") {
       textVars.push(key);
+    } else if (binding.type === "secret") {
+      secretVars.push(key);
     } else {
       serviceBindings.push(key);
     }
   }
   return {
     textVars: textVars.sort(),
+    secretVars: secretVars.sort(),
     serviceBindings: serviceBindings.sort(),
   };
 }
@@ -78,13 +82,18 @@ describe("the Worker (cloudflare.config.ts)", () => {
     "binds exactly ADR 0017 bindings in %s (with Workers AI scoped to deployed targets)",
     (name, ctx) => {
       const worker = resolveWorker(ctx);
-      const { serviceBindings, textVars } = bindingNamesByKind(worker);
+      const { serviceBindings, textVars, secretVars } = bindingNamesByKind(worker);
       const expectedBindings =
         name === "local" || name === "test"
           ? ["DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"]
           : ["AI", "DB", "IMAGES", "IP_LIMIT", "R2", "SEND_EMAIL"];
 
       expect(serviceBindings).toEqual(expectedBindings);
+      expect(secretVars).toEqual([
+        "BETTER_AUTH_SECRET",
+        "PAYMENTS_WEBHOOK_SECRET",
+        "TURNSTILE_SECRET_KEY",
+      ]);
       expect(textVars).toEqual([
         "APP_URL",
         "ENVIRONMENT",

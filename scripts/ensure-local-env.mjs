@@ -7,6 +7,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const envPath = path.join(root, ".env");
+const devVarsPath = path.join(root, ".dev.vars");
 
 if (!existsSync(envPath)) {
   const example = readFileSync(path.join(root, "docs/local.env.example"), "utf8");
@@ -16,4 +17,10 @@ if (!existsSync(envPath)) {
     .replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${secret()}`)
     .replace(/^PAYMENTS_WEBHOOK_SECRET=.*$/m, `PAYMENTS_WEBHOOK_SECRET=${secret()}`);
   writeFileSync(envPath, populated, { mode: 0o600 });
+}
+
+// @cloudflare/vite-plugin@2.0.0 loads local Worker runtime secrets from `.dev.vars`
+// during `vp dev` and `vp preview`. Mirror `.env` into `.dev.vars` when absent.
+if (!existsSync(devVarsPath)) {
+  writeFileSync(devVarsPath, readFileSync(envPath, "utf8"), { mode: 0o600 });
 }
