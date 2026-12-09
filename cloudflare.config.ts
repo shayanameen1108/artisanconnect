@@ -163,7 +163,7 @@ export default defineConfig(({ mode, isPreview }) => {
         enabled: true,
         issues: { enabled: true },
       },
-      triggers: [triggers.scheduled({ schedule: "* * * * *" })],
+      ...(preview ? {} : { triggers: [triggers.scheduled({ schedule: "* * * * *" })] }),
       env: {
         ENVIRONMENT: bindings.text(environmentName),
         MAIL_FROM: bindings.text(local ? LOCAL_MAIL_FROM : DEPLOYED_MAIL_FROM),
