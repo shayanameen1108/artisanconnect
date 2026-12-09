@@ -104,9 +104,14 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PREVIEW_D1_ID: ${{ vars.CLOUDFLARE_PREVIEW_D1_ID }}
+          CLOUDFLARE_PREVIEW_R2_BUCKET: ${{ vars.CLOUDFLARE_PREVIEW_R2_BUCKET }}
+          CLOUDFLARE_PREVIEW_APP_URL: ${{ vars.CLOUDFLARE_PREVIEW_APP_URL }}
+          CLOUDFLARE_PREVIEW_TURNSTILE_SITE_KEY: ${{ vars.CLOUDFLARE_PREVIEW_TURNSTILE_SITE_KEY }}
+          PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
           PREVIEW_SECRETS_JSON: ${{ secrets.PREVIEW_SECRETS_JSON }}
         run: |
-          args=(--prebuilt)
+          args=(--prebuilt --preview-name "$PREVIEW_NAME")
           secrets_file=""
           cleanup() {
             if [ -n "$secrets_file" ]; then

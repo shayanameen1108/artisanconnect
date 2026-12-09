@@ -9,10 +9,11 @@ import type {
 import { createDomain } from "@/domain";
 import { createScheduledSystem } from "@/domain/scheduled";
 import { createStoredFakePayments } from "@/domain/fakes/payments";
+import cloudflareResources from "../../cloudflare.resources.json" with { type: "json" };
 import { workersAiContentReader } from "./content-reader";
 import { d1FakePaymentsStore } from "./fake-payments";
 
-const PREVIEW_HOST_PATTERN = "*-artisanconnect-production.*.workers.dev";
+const PREVIEW_HOST_PATTERN = `*-${cloudflareResources.workerName}.*.workers.dev`;
 
 /** The domain module, built from the Worker's bindings. */
 export function domainFromEnv(env: Env) {

@@ -36,8 +36,8 @@ Both [`cloudflare.config.ts`](../cloudflare.config.ts) and [`.github/workflows/c
    - Asserts `CLOUDFLARE_PREVIEW_D1_ID` is set and matches neither `productionD1Id` nor `stagingD1Id`, and `CLOUDFLARE_PREVIEW_R2_BUCKET` matches neither production nor staging **before** running any migration.
    - Applies Drizzle SQL migrations in `db/migrations/` to `CLOUDFLARE_PREVIEW_D1_ID`.
    - Builds Preview Build Output with `CLOUDFLARE_PREVIEW_BUILD=true vp build --mode preview` (working around `cloudflare/cf#532`).
-   - Deploys the isolated branch preview via `pnpm cf previews deploy --prebuilt` (optionally passing `--secrets-file` from `PREVIEW_SECRETS_JSON`). Better Auth `1.7.30` allows `*-artisanconnect-production.*.workers.dev` via `baseURL.allowedHosts` and `trustedOrigins`.
-   - On PR close, [`.github/workflows/preview-cleanup.yml`](../.github/workflows/preview-cleanup.yml) deletes the branch preview with explicit `--worker artisanconnect-production` (`cloudflare/cf#948`), tolerating 404s.
+   - Deploys the isolated PR preview via `pnpm cf previews deploy --prebuilt --preview-name "pr-<number>"` (with preview binding variables and optional `--secrets-file` from `PREVIEW_SECRETS_JSON`). Better Auth `1.7.30` allows `*-artisanconnect-production.*.workers.dev` via `baseURL.allowedHosts` and `trustedOrigins`.
+   - On PR close, [`.github/workflows/preview-cleanup.yml`](../.github/workflows/preview-cleanup.yml) deletes the `pr-<number>` preview with explicit `--worker artisanconnect-production` (`cloudflare/cf#948`), tolerating 404s.
 3. **`staging` (`main` push or `workflow_dispatch` on `main` tip, serialized `concurrency: staging`, `environment: staging`):**
    - Verifies `$GITHUB_SHA` matches the tip of `main` via `gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha`.
    - Guards staging D1/R2 against production IDs before migrations.
@@ -89,7 +89,7 @@ Local development loads secrets from gitignored `.env` or `.dev.vars` (`docs/loc
   - Variable: optional `PRODUCTION_URL` (defaults to `https://artisanconnect.co.za`)
 - **`backup-write` environment (write-only backup credential; no decryption key, no R2 admin key):**
   - Secrets: `CLOUDFLARE_D1_BACKUP_TOKEN` (D1 Edit only), `R2_BACKUP_ACCESS_KEY_ID` & `R2_BACKUP_SECRET_ACCESS_KEY` (bucket-scoped `Object Read & Write`), optional `BACKUP_HEARTBEAT_URL`
-  - Variables: `BACKUP_AGE_PUBLIC_KEY` (`age1...` or `age1pq1...`), `R2_BACKUP_ENDPOINT`, `R2_BACKUP_BUCKET`
+  - Variables: `CLOUDFLARE_ACCOUNT_ID` (inherited from repository variables or set on environment), `BACKUP_AGE_PUBLIC_KEY` (`age1...` or `age1pq1...`), `R2_BACKUP_ENDPOINT`, `R2_BACKUP_BUCKET`
 - **`backup-restore-verify` environment (separate read-only R2 credential + `age` private key):**
   - Secrets: `BACKUP_AGE_PRIVATE_KEY`, `R2_RESTORE_ACCESS_KEY_ID`, `R2_RESTORE_SECRET_ACCESS_KEY` (`Object Read Only`), optional `BACKUP_RESTORE_HEARTBEAT_URL` / `BACKUP_HEARTBEAT_URL`
   - Variables: `R2_BACKUP_ENDPOINT`, `R2_BACKUP_BUCKET`
@@ -122,6 +122,14 @@ Local development loads secrets from gitignored `.env` or `.dev.vars` (`docs/loc
      && sqlite3 -bail /tmp/verify.sqlite "PRAGMA integrity_check;"
    ```
 4. Import into a fresh D1 database (`pnpm cf d1 create artisanconnect-restore-test`) or restore in place with D1 Time Travel when within the 30-day window.
+
+### Verified restore record
+
+Log the first live production restore verification here (and any manual DR drills) per `STANDARDS.md §7`. Automated weekly checks run in `.github/workflows/backup.yml` (`verify-restore`).
+
+| Date (UTC)               | Backup object key                                         | Runner / Operator               | `PRAGMA integrity_check` | Tables verified | Notes                                                                                                                                                 |
+| ------------------------ | --------------------------------------------------------- | ------------------------------- | ------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _Pending first live run_ | `d1/artisanconnect-production/<timestamp>-<uuid>.sql.age` | `backup.yml` (`verify-restore`) | _Pending_                | _>= 20_         | Run `workflow_dispatch` on `Daily D1 Backup & Weekly Restore Verify` after provisioning `backup-write` and `backup-restore-verify` secrets/variables. |
 
 ## Recover from a failed D1 migration
 

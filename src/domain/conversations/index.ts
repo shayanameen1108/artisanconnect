@@ -317,7 +317,6 @@ export const conversationsSection = defineSection({
   }),
 });
 
-/** A message, or an event's row, as the viewer sees it. */
 function parseByteRange(header: string, size: number): { start: number; end: number } | null {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if (!match || (!match[1] && !match[2]) || size === 0) return null;
@@ -330,6 +329,7 @@ function parseByteRange(header: string, size: number): { start: number; end: num
   return start <= end ? { start, end } : null;
 }
 
+/** A message, or an event's row, as the viewer sees it. */
 function itemView(row: MessageRow, viewerId: string, reasons: Map<string, string>) {
   const at = row.deliveredAt ?? row.sentAt;
   if (row.event !== null) {

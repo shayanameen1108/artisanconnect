@@ -123,41 +123,69 @@ describe("the Worker (cloudflare.config.ts)", () => {
     expect(new Set(r2Names).size).toBe(4);
   });
 
-  test("refuses preview and staging deployments that bind production or colliding resources", () => {
-    process.env.CLOUDFLARE_PREVIEW_D1_ID = PRODUCTION_D1_ID;
-    expect(() => resolveWorker({ mode: "preview", isPreview: true })).toThrow(
+  test("never points preview APP_URL at the production custom domain", () => {
+    const defaultPreview = resolveWorker({ mode: "preview", isPreview: true });
+    expect(defaultPreview.env.APP_URL).toMatchObject({
+      type: "text",
+      value: `https://preview-${WORKER_NAME}.workers.dev`,
+    });
+    expect(defaultPreview.env.APP_URL.value).not.toContain(CUSTOM_DOMAIN);
+
+    process.env.CLOUDFLARE_PREVIEW_APP_URL =
+      "https://pr-42-artisanconnect-production.example.workers.dev";
+    const explicitPreview = resolveWorker({ mode: "preview", isPreview: true });
+    expect(explicitPreview.env.APP_URL).toMatchObject({
+      type: "text",
+      value: "https://pr-42-artisanconnect-production.example.workers.dev",
+    });
+  });
+
+  test.each([
+    [
+      "preview -> production D1",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_D1_ID",
+      PRODUCTION_D1_ID,
       /Preview deployments cannot bind to the production D1/,
-    );
-    delete process.env.CLOUDFLARE_PREVIEW_D1_ID;
-
-    process.env.CLOUDFLARE_PREVIEW_R2_BUCKET = PRODUCTION_R2_BUCKET;
-    expect(() => resolveWorker({ mode: "preview", isPreview: true })).toThrow(
+    ],
+    [
+      "preview -> production R2",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_R2_BUCKET",
+      PRODUCTION_R2_BUCKET,
       /Preview deployments cannot bind to the production R2/,
-    );
-    delete process.env.CLOUDFLARE_PREVIEW_R2_BUCKET;
-
-    process.env.CLOUDFLARE_PREVIEW_D1_ID = STAGING_D1_ID;
-    expect(() => resolveWorker({ mode: "preview", isPreview: true })).toThrow(
+    ],
+    [
+      "preview -> staging D1",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_D1_ID",
+      STAGING_D1_ID,
       /Preview deployments cannot bind to the staging D1/,
-    );
-    delete process.env.CLOUDFLARE_PREVIEW_D1_ID;
-
-    process.env.CLOUDFLARE_PREVIEW_R2_BUCKET = STAGING_R2_BUCKET;
-    expect(() => resolveWorker({ mode: "preview", isPreview: true })).toThrow(
+    ],
+    [
+      "preview -> staging R2",
+      { mode: "preview", isPreview: true },
+      "CLOUDFLARE_PREVIEW_R2_BUCKET",
+      STAGING_R2_BUCKET,
       /Preview deployments cannot bind to the staging R2/,
-    );
-    delete process.env.CLOUDFLARE_PREVIEW_R2_BUCKET;
-
-    process.env.CLOUDFLARE_STAGING_D1_ID = PRODUCTION_D1_ID;
-    expect(() => resolveWorker({ mode: "staging", isPreview: false })).toThrow(
+    ],
+    [
+      "staging -> production D1",
+      { mode: "staging", isPreview: false },
+      "CLOUDFLARE_STAGING_D1_ID",
+      PRODUCTION_D1_ID,
       /Staging deployments cannot bind to the production D1/,
-    );
-    delete process.env.CLOUDFLARE_STAGING_D1_ID;
-
-    process.env.CLOUDFLARE_STAGING_R2_BUCKET = PRODUCTION_R2_BUCKET;
-    expect(() => resolveWorker({ mode: "staging", isPreview: false })).toThrow(
+    ],
+    [
+      "staging -> production R2",
+      { mode: "staging", isPreview: false },
+      "CLOUDFLARE_STAGING_R2_BUCKET",
+      PRODUCTION_R2_BUCKET,
       /Staging deployments cannot bind to the production R2/,
-    );
+    ],
+  ] as const)("refuses %s resource binding collision", (_label, ctx, envKey, value, pattern) => {
+    process.env[envKey] = value;
+    expect(() => resolveWorker(ctx)).toThrow(pattern);
   });
 
   test("omits string entrypoint in test mode and uses ./src/server.ts otherwise", () => {

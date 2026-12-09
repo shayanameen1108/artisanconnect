@@ -128,8 +128,9 @@ export default defineConfig(({ mode, isPreview }) => {
       ? { namespace: "1002", simple: { limit: 20, period: 60 as const } }
       : { namespace: "1001", simple: { limit: 100, period: 60 as const } };
 
+  const defaultPreviewAppUrl = `https://preview-${WORKER_NAME}.workers.dev`;
   const appUrl = preview
-    ? process.env.CLOUDFLARE_PREVIEW_APP_URL?.trim() || `https://${CUSTOM_DOMAIN}`
+    ? process.env.CLOUDFLARE_PREVIEW_APP_URL?.trim() || defaultPreviewAppUrl
     : staging
       ? cloudflareResources.stagingUrl
       : local

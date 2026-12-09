@@ -1,5 +1,7 @@
 # The launch stack
 
+> **Note (2026-12):** The `void` CLI / `void.config.ts` / `void.lock.json` tooling entry below has been superseded by `cf@1.0.0`, `cloudflare.config.ts`, `cloudflare.resources.json`, and `@cloudflare/vite-plugin@2.0.0`. See [`docs/operations.md`](../operations.md) for the current deploy and environment pipeline.
+
 **App and data**
 
 - TanStack Start on Cloudflare Workers. Every rule lives in one plain TypeScript domain module; the web app reaches it through server functions, and an HTTP API over the same module comes when a native app does.
