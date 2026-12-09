@@ -12,10 +12,14 @@ const devVarsPath = path.join(root, ".dev.vars");
 if (!existsSync(envPath)) {
   const example = readFileSync(path.join(root, "docs/local.env.example"), "utf8");
   const secret = () => randomBytes(32).toString("base64");
-  const populated = example
-    .replace(/^BETTER_AUTH_SECRETS=.*$/m, `BETTER_AUTH_SECRETS=1:${secret()}`)
-    .replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${secret()}`)
+  const authSecret = secret();
+  let populated = example
+    .replace(/^BETTER_AUTH_SECRETS=.*$/m, `BETTER_AUTH_SECRETS=1:${authSecret}`)
+    .replace(/^BETTER_AUTH_SECRET=.*$/m, `BETTER_AUTH_SECRET=${authSecret}`)
     .replace(/^PAYMENTS_WEBHOOK_SECRET=.*$/m, `PAYMENTS_WEBHOOK_SECRET=${secret()}`);
+  if (!/^BETTER_AUTH_SECRET=/m.test(populated)) {
+    populated += `\nBETTER_AUTH_SECRET=${authSecret}\n`;
+  }
   writeFileSync(envPath, populated, { mode: 0o600 });
 }
 
